@@ -105,6 +105,12 @@ Those screens don't wait for the prefetch either. `LaunchCache` (`ios/GoRead2/Pe
 
 A 401 from the session check or from any other request signs the user out. Any other failure of the check, such as no connection, leaves the session in place: the screens keep any cached data and report the error, and a feed list with nothing cached shows a Couldn't Load Feeds screen with a Try Again button in place of the welcome screen. A mutating request sent before the CSRF token has arrived waits for the session check inside `NetworkClient`, and starts a new check if the earlier one failed. Prefetched responses are discarded when no screen takes them within 30 seconds, when any mutating request is sent, and when the session changes.
 
+### Retries and Returning from the Background
+
+`NetworkClient` retries a GET that fails with a connectivity error twice, after half a second and then one second. Mutating requests are never retried, since the server may already have applied the first attempt.
+
+Connections that were open when iOS suspended the app are often dead when it returns, and a request sent on one of them hangs instead of failing. So when the app goes to the background, `NetworkClient` marks its connection pool as stale. The next request flushes the pool first, and it and every later request open fresh connections. GETs also time out after 15 seconds of silence, instead of URLSession's default of 60. A GET that times out is retried once, after another flush. Mutations keep the 60-second default, since a feed refresh can take a while to answer.
+
 ### Offline
 
 The same cache keeps the apps readable without a connection. `ConnectivityMonitor` (`ios/GoRead2/Networking/ConnectivityMonitor.swift`) reports whether the device has a network path. A request that fails with `NetworkError.noConnection` also counts as offline until a later request succeeds, since a network path does not prove the server is reachable.

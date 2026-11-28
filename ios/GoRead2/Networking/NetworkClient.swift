@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 /// Shared networking layer for the GoRead2 REST API. All feature screens go
 /// through this client so cookies (session), CSRF handling, JSON coding, and
@@ -40,6 +43,24 @@ final class NetworkClient {
     /// fetches fresh data.
     private static let prefetchMaxAge: TimeInterval = 30
 
+    /// Set when the app goes to the background. Connections pooled before a
+    /// suspension are often dead on return without URLSession knowing, and a
+    /// request sent on one hangs until it times out rather than failing. The
+    /// next request flushes the pool first, so it and those after it open
+    /// fresh connections. Concurrent requests share one flush through
+    /// `flushTask`. Both are guarded by `prefetchLock`.
+    private var connectionsMayBeStale = false
+    private var flushTask: Task<Void, Never>?
+    #if os(iOS)
+    private var backgroundObserver: NSObjectProtocol?
+    #endif
+
+    /// Idle timeout for GETs, well under URLSession's 60-second default so a
+    /// request stuck on a dead connection fails in time to be retried.
+    /// Mutations keep the default: they are not retried, and a feed refresh
+    /// can legitimately take a while to answer.
+    private static let getTimeout: TimeInterval = 15
+
     private let sessionStore: SessionStore
     private let session: URLSession
     private let decoder: JSONDecoder
@@ -68,6 +89,22 @@ final class NetworkClient {
         encoder.keyEncodingStrategy = .convertToSnakeCase
 
         credential = sessionStore.load() ?? migrateLegacySessionCookie()
+
+        #if os(iOS)
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil, queue: nil) { [weak self] _ in
+                self?.markConnectionsStale()
+            }
+        #endif
+    }
+
+    deinit {
+        #if os(iOS)
+        if let backgroundObserver {
+            NotificationCenter.default.removeObserver(backgroundObserver)
+        }
+        #endif
     }
 
     // MARK: - Feeds
@@ -371,6 +408,9 @@ final class NetworkClient {
         var req = URLRequest(url: components.url!)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if method == "GET" {
+            req.timeoutInterval = Self.getTimeout
+        }
         if let credential {
             req.setValue("\(credential.cookieName)=\(credential.token)", forHTTPHeaderField: "Cookie")
         }
@@ -428,17 +468,63 @@ final class NetworkClient {
                 }
             }
         }
-        let retryDelays = request.httpMethod == "GET" ? Self.connectivityRetryDelays : []
+        let isGET = request.httpMethod == "GET"
+        let retryDelays = isGET ? Self.connectivityRetryDelays : []
         var attempt = 0
+        var retriedTimeout = false
         while true {
+            await flushStaleConnectionsIfNeeded()
             do {
                 return try await sendOnce(request)
             } catch NetworkError.noConnection where attempt < retryDelays.count {
                 // Throws CancellationError if the owning task goes away.
                 try await Task.sleep(for: retryDelays[attempt])
                 attempt += 1
+            } catch NetworkError.timedOut where isGET && !retriedTimeout {
+                // A GET that hung has usually been waiting on a dead pooled
+                // connection. Retry it once, on a fresh one; a second
+                // timeout means the server really is slow or unreachable.
+                retriedTimeout = true
+                markConnectionsStale()
             }
         }
+    }
+
+    // MARK: - Stale connections
+
+    private func markConnectionsStale() {
+        prefetchLock.lock()
+        defer { prefetchLock.unlock() }
+        connectionsMayBeStale = true
+    }
+
+    /// Flushes the connection pool if the app has been in the background, or
+    /// a request has timed out, since the last flush. Requests that arrive
+    /// during a flush wait for it rather than starting another.
+    private func flushStaleConnectionsIfNeeded() async {
+        guard let flush = takeFlushTask() else { return }
+        await flush.value
+    }
+
+    private func takeFlushTask() -> Task<Void, Never>? {
+        prefetchLock.lock()
+        defer { prefetchLock.unlock() }
+        if let flushTask { return flushTask }
+        guard connectionsMayBeStale else { return nil }
+        connectionsMayBeStale = false
+        let task = Task { [session] in
+            // Clears the pool, so later requests open new connections.
+            await session.flush()
+            self.finishFlush()
+        }
+        flushTask = task
+        return task
+    }
+
+    private func finishFlush() {
+        prefetchLock.lock()
+        defer { prefetchLock.unlock() }
+        flushTask = nil
     }
 
     private func sendOnce(_ request: URLRequest) async throws -> Data {
@@ -461,8 +547,11 @@ final class NetworkClient {
                  .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
                  .internationalRoamingOff, .callIsActive:
                 throw NetworkError.noConnection
+            case .timedOut:
+                // Retried once for GETs by `send`.
+                throw NetworkError.timedOut
             default:
-                // Other URLErrors (timeouts, TLS issues, etc.) are real
+                // Other URLErrors (TLS issues, etc.) are real
                 // failures but not evidence of a missing connection.
                 throw NetworkError.serverError(statusCode: 0, message: urlError.localizedDescription)
             }

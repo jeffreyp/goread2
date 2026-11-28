@@ -11,6 +11,9 @@ enum NetworkError: Error, LocalizedError {
     case serverError(statusCode: Int, message: String)
     /// The request never reached the server.
     case noConnection
+    /// The server stopped answering mid-request, often because the request
+    /// went out on a connection that died while the app was suspended.
+    case timedOut
     /// The response body did not match the expected shape.
     case decodingError(underlying: Error)
 
@@ -26,6 +29,8 @@ enum NetworkError: Error, LocalizedError {
             return message
         case .noConnection:
             return "No internet connection. Please try again."
+        case .timedOut:
+            return "The server took too long to respond. Please try again."
         case .decodingError:
             return "The server returned an unexpected response."
         }
