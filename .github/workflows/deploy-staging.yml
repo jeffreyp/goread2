@@ -55,11 +55,19 @@ jobs:
           # actual head_sha from the workflow_run event instead, matching what was
           # checked out above.
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: echo "name=staging-${HEAD_SHA:0:7}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "name=staging-${HEAD_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          echo "sha=${HEAD_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Inject BUILD_VERSION into app.yaml
+        # BUILD_VERSION (shown on the app's help screen) is deliberately just the
+        # short SHA, not the "staging-<sha>" App Engine version ID above: a
+        # promotion to production migrates traffic onto this exact version
+        # without renaming it (see docs/deployment.md), so a production-serving
+        # build would otherwise display a help-screen version containing the
+        # word "staging".
         run: |
-          echo "  BUILD_VERSION: \"${{ steps.version.outputs.name }}\"" >> app.yaml.tmp
+          echo "  BUILD_VERSION: \"${{ steps.version.outputs.sha }}\"" >> app.yaml.tmp
           sed -i "/^  SUBSCRIPTION_ENABLED:/r app.yaml.tmp" app.yaml
           rm app.yaml.tmp
           cat app.yaml
