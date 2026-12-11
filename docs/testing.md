@@ -216,7 +216,7 @@ Tests gated on `DATASTORE_EMULATOR_HOST` exercise `DatastoreDB` (the production 
 The emulator is the Firestore emulator in Datastore mode (`gcloud emulators firestore start --database-mode=datastore-mode`), which matches production, a Firestore database in Datastore mode with pessimistic concurrency. It implements aggregation count queries, so the count queries behind `GetTotalArticleCount` run as they do in production. Transactions lock the entities they read, so a test cannot write an entity, from the same goroutine, that an open transaction has read: the write waits on a lock held by its own caller. `TestDatastoreUpdateUserSubscriptionRacingDelete` runs its concurrent delete on a separate goroutine for this reason. The emulator keeps data in memory only and is strongly consistent.
 
 **In CI** (`.github/workflows/test.yml`, `test` job): the emulator is started before the unit test step:
-1. `actions/setup-java` installs a Java 21+ JRE (the emulator is a Java process; the runner's default `java` isn't guaranteed to meet the minimum version).
+1. `actions/setup-java` installs a Java 25+ JRE (the emulator is a Java process; the runner's default `java` isn't guaranteed to meet the minimum version).
 2. `google-github-actions/setup-gcloud` provisions a standalone gcloud SDK with the `cloud-firestore-emulator` component (the runner's preinstalled `gcloud` is apt-managed and refuses `gcloud components install`).
 3. `gcloud emulators firestore start --database-mode=datastore-mode --host-port=localhost:8081` runs in the background; the step polls `http://localhost:8081/` until it answers `Ok` before continuing.
 4. `DATASTORE_EMULATOR_HOST=localhost:8081` is exported for the rest of the job, so `go test ./internal/...` picks up the gated tests instead of skipping them.
@@ -227,7 +227,7 @@ gcloud components install cloud-firestore-emulator   # once
 make test-datastore                                   # full suite, Datastore tests included
 ./scripts/with-datastore-emulator.sh go test ./internal/database/... -run TestDatastore
 ```
-The wrapper listens on `localhost:8081` unless `DATASTORE_EMULATOR_PORT` is set, and refuses to start if the port is already in use, which also exposes an emulator left running from an earlier session. The emulator's Java process requires a Java 21+ JRE; the wrapper puts Homebrew's keg-only `openjdk` on `PATH` when it is installed.
+The wrapper listens on `localhost:8081` unless `DATASTORE_EMULATOR_PORT` is set, and refuses to start if the port is already in use, which also exposes an emulator left running from an earlier session. The emulator's Java process requires a Java 25+ JRE; the wrapper puts Homebrew's keg-only `openjdk` on `PATH` when it is installed.
 
 Do not start the emulator directly with `gcloud emulators firestore start ... &`. A background emulator keeps running and holds its port until it is stopped by hand.
 

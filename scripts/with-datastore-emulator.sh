@@ -37,7 +37,7 @@ if listener=$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | tail -n +2) && [
   exit 1
 fi
 
-# The emulator needs a Java 21+ JRE. Homebrew's openjdk is keg-only, so put it
+# The emulator needs a Java 25+ JRE. Homebrew's openjdk is keg-only, so put it
 # on PATH when it is installed.
 if command -v brew >/dev/null 2>&1; then
   jdk="$(brew --prefix openjdk 2>/dev/null)/bin"

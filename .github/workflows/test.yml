@@ -21,13 +21,13 @@ jobs:
         go-version-file: go.mod
 
     # The Firestore emulator (started below) is a Java process and requires
-    # a 21+ JRE. Installed explicitly rather than relying on whatever `java`
+    # a 25+ JRE. Installed explicitly rather than relying on whatever `java`
     # happens to be default on the runner image.
     - name: Set up Java (for Firestore emulator)
       uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
-        java-version: '21'
+        java-version: '25'
 
     - name: Install dependencies
       run: go mod download
