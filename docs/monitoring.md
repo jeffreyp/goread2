@@ -343,6 +343,8 @@ See [Updating Alert Thresholds](#updating-alert-thresholds) above to change a th
 
 For actual spend, use the [GCP Billing Reports page](https://console.cloud.google.com/billing/reports); for current per-unit rates, see [Cloud Datastore pricing](https://cloud.google.com/datastore/pricing) and [App Engine pricing](https://cloud.google.com/appengine/pricing). This doc doesn't keep its own copy of those rates, since they change over time and a stale copy is worse than none. See [Monitoring Costs](#monitoring-costs) above for the cost of the monitoring setup itself, which is free at this app's usage.
 
+`scripts/gcp_cost_model.py` is a one-off projection of cost and margin at 1/100/1,000/10,000/100,000 users, written before there was real traffic to measure against. It is **not maintained**: its pricing constants and usage assumptions will go stale, and nobody re-runs it when the code or GCP's pricing changes. Its one durable finding - that `GetUserUnreadCounts`'s per-poll Datastore read volume dominates projected cost at every scale - is worth remembering; the dollar figures are not.
+
 ## Maintenance
 
 ### Regular Reviews
