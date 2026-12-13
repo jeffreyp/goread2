@@ -18,6 +18,7 @@ import (
 	"github.com/jeffreyp/goread2/internal/database"
 	"github.com/microcosm-cc/bluemonday"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/language"
@@ -679,11 +680,12 @@ func (fs *FeedService) convertRSSToFeedData(rss *RSS, feedURL string) *FeedData 
 			publishedAt = time.Now()
 		}
 
+		articleLink := fs.sanitizeArticleLink(item.Link, feedURL)
 		articles[i] = ArticleData{
 			Title:       fs.sanitizeArticleTitle(item.Title, item.Link, item.Description),
-			Link:        fs.sanitizeArticleLink(item.Link, feedURL),
-			Description: fs.sanitizeHTML(item.Description),
-			Content:     fs.sanitizeHTML(item.Content),
+			Link:        articleLink,
+			Description: fs.sanitizeArticleHTML(item.Description, articleLink, feedURL),
+			Content:     fs.sanitizeArticleHTML(item.Content, articleLink, feedURL),
 			Author:      item.Author,
 			PublishedAt: publishedAt,
 		}
@@ -704,11 +706,13 @@ func (fs *FeedService) convertRDFToFeedData(rdf *RDF, feedURL string) *FeedData 
 			publishedAt = time.Now()
 		}
 
+		articleLink := fs.sanitizeArticleLink(item.Link, feedURL)
+		description := fs.sanitizeArticleHTML(item.Description, articleLink, feedURL)
 		articles[i] = ArticleData{
 			Title:       fs.sanitizeArticleTitle(item.Title, item.Link, item.Description),
-			Link:        fs.sanitizeArticleLink(item.Link, feedURL),
-			Description: fs.sanitizeHTML(item.Description),
-			Content:     fs.sanitizeHTML(item.Description), // RDF doesn't usually have separate content
+			Link:        articleLink,
+			Description: description,
+			Content:     description, // RDF doesn't usually have separate content
 			Author:      item.Creator,
 			PublishedAt: publishedAt,
 		}
@@ -738,11 +742,12 @@ func (fs *FeedService) convertAtomToFeedData(atom *Atom, feedURL string) *FeedDa
 			content = entry.Summary
 		}
 
+		articleLink := fs.sanitizeArticleLink(entry.Link.Href, feedURL)
 		articles[i] = ArticleData{
 			Title:       fs.sanitizeArticleTitle(entry.Title, entry.Link.Href, entry.Summary),
-			Link:        fs.sanitizeArticleLink(entry.Link.Href, feedURL),
-			Description: fs.sanitizeHTML(entry.Summary),
-			Content:     fs.sanitizeHTML(content),
+			Link:        articleLink,
+			Description: fs.sanitizeArticleHTML(entry.Summary, articleLink, feedURL),
+			Content:     fs.sanitizeArticleHTML(content, articleLink, feedURL),
 			Author:      entry.Author.Name,
 			PublishedAt: publishedAt,
 		}
@@ -1464,6 +1469,82 @@ func (fs *FeedService) sanitizeHTML(s string) string {
 	return fs.htmlPolicy.Sanitize(s)
 }
 
+// sanitizeArticleHTML sanitizes article HTML and then resolves any
+// root-relative or path-relative "src"/"href" attributes against base
+// (the article's own link, falling back to the feed's URL). Feeds commonly
+// emit content with URLs that are relative to the site's own pages (e.g.
+// Jekyll/Atom feeds use "xml:base" for exactly this); left unresolved,
+// those URLs instead resolve against GoRead2's own origin once rendered
+// in the browser, breaking embedded images and links.
+func (fs *FeedService) sanitizeArticleHTML(s, articleLink, feedURL string) string {
+	sanitized := fs.sanitizeHTML(s)
+	base := articleLink
+	if base == "" {
+		base = feedURL
+	}
+	return fs.resolveContentURLs(sanitized, base)
+}
+
+// resolveContentURLs rewrites relative "src" attributes on <img>/<source>
+// and "href" attributes on <a>/<area> within htmlContent into absolute
+// URLs, resolved against base. htmlContent is expected to already be
+// sanitized; on any parse failure the original content is returned as-is
+// rather than losing it.
+func (fs *FeedService) resolveContentURLs(htmlContent, base string) string {
+	if htmlContent == "" || base == "" {
+		return htmlContent
+	}
+	baseURL, err := url.Parse(base)
+	if err != nil || baseURL.Scheme == "" || baseURL.Host == "" {
+		return htmlContent
+	}
+
+	context := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
+	nodes, err := html.ParseFragment(strings.NewReader(htmlContent), context)
+	if err != nil {
+		return htmlContent
+	}
+
+	resolveAttr := func(n *html.Node, attrName string) {
+		for i, attr := range n.Attr {
+			if attr.Key != attrName {
+				continue
+			}
+			ref, err := url.Parse(attr.Val)
+			if err != nil || ref.IsAbs() {
+				continue
+			}
+			n.Attr[i].Val = baseURL.ResolveReference(ref).String()
+		}
+	}
+
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			switch n.Data {
+			case "img", "source":
+				resolveAttr(n, "src")
+			case "a", "area":
+				resolveAttr(n, "href")
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	for _, n := range nodes {
+		walk(n)
+	}
+
+	var buf strings.Builder
+	for _, n := range nodes {
+		if err := html.Render(&buf, n); err != nil {
+			return htmlContent
+		}
+	}
+	return buf.String()
+}
+
 func (fs *FeedService) stripHTMLTags(s string) string {
 	doc, err := html.Parse(strings.NewReader(s))
 	if err != nil {
@@ -1503,12 +1584,18 @@ func (fs *FeedService) cleanTitle(title string) string {
 func (fs *FeedService) preprocessXMLForMediaConflicts(body []byte) []byte {
 	content := string(body)
 
-	// Replace media:title and media:description tags to prevent namespace conflicts
-	// This prevents Go's XML parser from accidentally binding to media tags instead of regular tags
+	// Replace media:title, media:description and media:content tags to prevent
+	// namespace conflicts. Go's encoding/xml matches struct field tags like
+	// xml:"content" against an element's local name regardless of namespace,
+	// so a trailing <media:content .../> (added by, e.g., jekyll-feed on every
+	// Atom entry) silently overwrites the real <content> element that was
+	// already decoded into AtomEntry.Content, wiping out the article body.
 	content = strings.ReplaceAll(content, "<media:title>", "<media-title>")
 	content = strings.ReplaceAll(content, "</media:title>", "</media-title>")
 	content = strings.ReplaceAll(content, "<media:description", "<media-description")
 	content = strings.ReplaceAll(content, "</media:description>", "</media-description>")
+	content = strings.ReplaceAll(content, "<media:content", "<media-content")
+	content = strings.ReplaceAll(content, "</media:content>", "</media-content>")
 
 	return []byte(content)
 }

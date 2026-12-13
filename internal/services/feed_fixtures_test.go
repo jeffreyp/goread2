@@ -3,6 +3,7 @@ package services
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -82,6 +83,34 @@ func TestParseFeedFixtures(t *testing.T) {
 				}
 				if a.PublishedAt.IsZero() {
 					t.Errorf("article[0] PublishedAt should be parsed from <published>, got zero value")
+				}
+			},
+		},
+		{
+			// Regression test: jekyll-feed (and other generators) emit a
+			// trailing <media:content> on every entry for the post's social
+			// preview image. Go's encoding/xml matches struct tags like
+			// xml:"content" by local name regardless of namespace, so without
+			// preprocessXMLForMediaConflicts renaming it, that trailing
+			// element silently overwrites the real <content>, wiping out the
+			// article body and falling back to the plain-text <summary> --
+			// which drops embedded images and links entirely. Separately,
+			// root-relative "src"/"href" paths inside the content (valid on
+			// the original site, since root-relative) must be resolved to
+			// absolute URLs, since on GoRead2's own origin they would
+			// otherwise point at GoRead2 itself instead of the source site.
+			name:          "Atom feed with media:content collision and relative content URLs",
+			fixture:       "atom_media_content_and_relative_urls.xml",
+			feedURL:       "https://relative.example.org/atom.xml",
+			expectedTitle: "Blog With Media Namespace And Relative URLs",
+			articleCount:  1,
+			check: func(t *testing.T, fd *FeedData) {
+				a := fd.Articles[0]
+				if !strings.Contains(a.Content, `src="https://relative.example.org/assets/photo.jpg"`) {
+					t.Errorf("article content should contain the real <img>, resolved to an absolute URL; got %q", a.Content)
+				}
+				if !strings.Contains(a.Content, `href="https://relative.example.org/posts/previous.html"`) {
+					t.Errorf("article content should contain the real <a> link, resolved to an absolute URL; got %q", a.Content)
 				}
 			},
 		},

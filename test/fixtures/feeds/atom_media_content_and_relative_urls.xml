@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+  <title>Blog With Media Namespace And Relative URLs</title>
+  <subtitle>Regression fixture for jekyll-feed-style media:content and root-relative content URLs</subtitle>
+  <link href="https://relative.example.org/"/>
+  <id>urn:uuid:60a76c80-d399-11d9-b93C-0003939e0af7</id>
+  <updated>2024-01-04T12:00:00Z</updated>
+  <entry>
+    <title>Entry With Media Content And Relative Links</title>
+    <link href="https://relative.example.org/posts/one.html"/>
+    <id>urn:uuid:1225c695-cfb8-4ebb-aaaa-80da344efa6b</id>
+    <published>2024-01-02T15:04:05Z</published>
+    <updated>2024-01-02T15:04:05Z</updated>
+    <author>
+      <name>Alice Author</name>
+    </author>
+    <content type="html" xml:base="https://relative.example.org/posts/one.html"><![CDATA[<p>Here is a photo.</p><img src="/assets/photo.jpg" alt="A photo"><p><a href="/posts/previous.html">Previously.</a></p>]]></content>
+    <summary>Plain-text summary that must not be used when content is present.</summary>
+    <media:thumbnail url="https://relative.example.org/assets/photo.jpg"/>
+    <media:content medium="image" url="https://relative.example.org/assets/photo.jpg"/>
+  </entry>
+</feed>
