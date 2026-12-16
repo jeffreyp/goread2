@@ -106,6 +106,26 @@ type UserArticleEntity struct {
 	IsStarred bool  `datastore:"is_starred"`
 }
 
+// Load implements datastore.PropertyLoadSaver. It skips feed_id and
+// published_at, which a later release adds to UserArticle: without this, a
+// rollback to this version would fail with ErrFieldMismatch on every record
+// the later release wrote. Any other mismatch is still an error.
+func (e *UserArticleEntity) Load(props []datastore.Property) error {
+	known := make([]datastore.Property, 0, len(props))
+	for _, p := range props {
+		if p.Name == "feed_id" || p.Name == "published_at" {
+			continue
+		}
+		known = append(known, p)
+	}
+	return datastore.LoadStruct(e, known)
+}
+
+// Save implements datastore.PropertyLoadSaver.
+func (e *UserArticleEntity) Save() ([]datastore.Property, error) {
+	return datastore.SaveStruct(e)
+}
+
 type AdminTokenEntity struct {
 	ID          int64     `datastore:"-"`
 	TokenHash   string    `datastore:"token_hash"`
