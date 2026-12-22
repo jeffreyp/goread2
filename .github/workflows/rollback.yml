@@ -58,6 +58,7 @@ jobs:
             -- "$TARGET_VERSION"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        if: steps.previous.outputs.version != ''
         with:
           ref: deploy-state
           path: deploy-state
@@ -69,7 +70,13 @@ jobs:
         # instead of deleting it out from under a later re-promotion or
         # rollback-forward. See deploy-prod.yml's matching step for why this
         # lives on a separate deploy-state branch rather than main.
+        #
+        # continue-on-error: this is bookkeeping, not part of the rollback
+        # itself. Traffic has already moved; a flaky push here must never
+        # block the cleanup or confirmation steps below.
+        id: record_rollback_target
         if: steps.previous.outputs.version != ''
+        continue-on-error: true
         env:
           PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
         run: |
@@ -80,6 +87,11 @@ jobs:
           git add rollback-target.txt
           git commit -m "Record rollback target: $PREVIOUS_VERSION" --allow-empty
           git push origin deploy-state
+
+      - name: Warn if the rollback target wasn't recorded
+        if: steps.record_rollback_target.outcome == 'failure'
+        run: |
+          echo "::warning::Failed to record the rollback target on the deploy-state branch. deploy-staging.yml's next cleanup may not know which staging-<sha> version to protect; check manually with 'gcloud app versions list' before relying on an automatic rollback target." >&2
 
       - name: Delete stale production versions (keep current + previous only)
         env:

@@ -97,26 +97,10 @@ jobs:
       - name: Deploy cron.yaml / index.yaml
         run: gcloud app deploy cron.yaml index.yaml --project=goread-467200 --quiet
 
-      - name: Look up the recorded rollback target
-        id: rollback_target
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Recorded explicitly by deploy-prod.yml / rollback.yml on the deploy-state
-          # branch (gr-3n4v): whichever version was live immediately before the last
-          # promotion or rollback. Deriving this by createTime instead (newest
-          # non-serving version other than the one just deployed) was the bug here --
-          # any staging build made since that version was demoted is newer, so it would
-          # get swept out of that slot and deleted, destroying rollback.yml's target.
-          # Empty on a brand new repo (branch not pushed yet) or before any promotion.
-          VERSION=$(gh api "repos/${GITHUB_REPOSITORY}/contents/rollback-target.txt?ref=deploy-state" \
-            --jq '.content' 2>/dev/null | base64 -d 2>/dev/null | tr -d '[:space:]' || true)
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
       - name: Delete stale staging versions (keep this one + the recorded rollback target)
         env:
           KEEP_VERSION: ${{ steps.version.outputs.name }}
-          ROLLBACK_TARGET: ${{ steps.rollback_target.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # The "staging-*" filter requires a literal "staging-" prefix, so the fixed
           # "staging" version (no trailing dash) never matches and is never swept here.
@@ -126,13 +110,47 @@ jobs:
           # version rather than redeploying under a new name, so a past staging-<sha>
           # can be the version currently serving 100% of production traffic. Without
           # this guard, the very next push to main would delete live production here.
-          #
-          # Keep KEEP_VERSION plus ROLLBACK_TARGET (if recorded and still present here)
-          # so rollback.yml always has an explicit target, regardless of how many
-          # staging builds have happened since the last promotion or rollback.
           CANDIDATES=$(gcloud app versions list --service=default --project=goread-467200 \
             --filter="version.id:staging-* AND traffic_split=0" \
             --sort-by="~version.createTime" --format="value(version.id)")
+
+          # Recorded explicitly by deploy-prod.yml / rollback.yml on the deploy-state
+          # branch (gr-3n4v): whichever version was live immediately before the last
+          # promotion or rollback. Deriving this by createTime instead (newest
+          # non-serving version other than the one just deployed) was the bug here --
+          # any staging build made since that version was demoted is newer, so it would
+          # get swept out of that slot and deleted, destroying rollback.yml's target.
+          # Looked up here, right before deleting, rather than in an earlier step, to
+          # keep the window between reading it and acting on it as small as possible.
+          #
+          # A confirmed "file not found" (expected on a brand new deploy-state branch,
+          # or before any promotion has ever happened) means no target is recorded yet.
+          # Any other failure reading it is NOT treated as "no target" -- that would
+          # silently drop the one piece of protection this step exists to provide --
+          # so the step fails loudly instead and next run's cleanup tries again.
+          set +e
+          ROLLBACK_TARGET_RAW=$(gh api "repos/${GITHUB_REPOSITORY}/contents/rollback-target.txt?ref=deploy-state" \
+            --jq '.content' 2>&1)
+          GH_STATUS=$?
+          set -e
+          if [ $GH_STATUS -ne 0 ]; then
+            if echo "$ROLLBACK_TARGET_RAW" | grep -qi "HTTP 404\|Not Found"; then
+              ROLLBACK_TARGET=""
+            else
+              echo "::error::Could not read the recorded rollback target from the deploy-state branch: $ROLLBACK_TARGET_RAW" >&2
+              exit 1
+            fi
+          else
+            ROLLBACK_TARGET=$(echo "$ROLLBACK_TARGET_RAW" | base64 -d | tr -d '[:space:]')
+          fi
+          if [ -n "$ROLLBACK_TARGET" ] && ! [[ "$ROLLBACK_TARGET" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]; then
+            echo "::error::Recorded rollback target '$ROLLBACK_TARGET' is not a valid App Engine version ID; refusing to clean up." >&2
+            exit 1
+          fi
+
+          # Keep KEEP_VERSION plus ROLLBACK_TARGET (if recorded and still present here)
+          # so rollback.yml always has an explicit target, regardless of how many
+          # staging builds have happened since the last promotion or rollback.
           STALE=$(echo "$CANDIDATES" | grep -v -e "^${KEEP_VERSION}$" ${ROLLBACK_TARGET:+-e "^${ROLLBACK_TARGET}$"} || true)
           if [ -n "$STALE" ]; then
             echo "Deleting stale staging versions: $STALE"
