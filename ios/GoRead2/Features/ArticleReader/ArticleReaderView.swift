@@ -217,6 +217,8 @@ struct ArticleReaderScreen: View {
 
     var body: some View {
         ArticleReaderView(viewModel: viewModel, currentID: $currentID)
+            // The reader's own toolbar takes the bottom of the screen.
+            .hidesTabBar()
     }
 }
 

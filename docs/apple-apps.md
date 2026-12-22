@@ -14,6 +14,7 @@ This guide covers local development and testing on a physical device. Release di
 - [Building for macOS](#building-for-macos)
 - [Platform Differences](#platform-differences)
 - [Data Loading](#data-loading)
+- [iPhone Tabs](#iphone-tabs)
 - [Article List](#article-list)
 - [Article Reader Actions](#article-reader-actions)
 - [Account Data and Deletion](#account-data-and-deletion)
@@ -83,7 +84,7 @@ Shared views carry an `#if os(...)` branch only where platform behaviour genuine
 
 | Behaviour | iOS and iPadOS | macOS |
 |-----------|----------------|-------|
-| Root layout | Three-pane split on iPad, navigation stack on iPhone | Always the three-pane split |
+| Root layout | Three-pane split on iPad, Today and Feeds tabs on iPhone | Always the three-pane split |
 | Window size | Managed by the system | Opens at 1200x800, floor 720x480, with column minimums of 180pt (sidebar) and 260pt (article list) |
 | Refresh | Pull-to-refresh, or the `r` key on iPad | The `r` key, ⌘R, or File > Refresh Feeds |
 | Settings | Sheet raised from the feed list toolbar | `Settings` scene in the app menu, under the standard ⌘, shortcut |
@@ -120,7 +121,20 @@ When a list's load fails, its cached data stays on screen. For the feed list tha
 
 Offline, the reader shows cached content for articles opened before, and the description for the rest. Opening an article leaves it unread. Star and read toggles, Mark All Read, Unsubscribe, and loading further pages are disabled; nothing is queued to send later. When the network path returns, actions are re-enabled, and lists whose load failed reload by themselves.
 
-Marking an article read or unread adjusts the feed list's unread badge locally rather than refetching the counts. Changes to articles published more than 90 days ago leave the badges alone, matching the window the server counts over. The counts resync with the server whenever the app returns to the foreground, after Mark All Read, and on refresh. On iPhone, the feed list loads once and does not refetch when a pushed article list pops back to it.
+Marking an article read or unread adjusts the feed list's unread badge locally rather than refetching the counts. Changes to articles published more than 90 days ago leave the badges alone, matching the window the server counts over. The counts resync with the server whenever the app returns to the foreground, after Mark All Read, and on refresh. On iPhone, the feed list loads once, at launch, and does not refetch when a pushed article list pops back to it.
+
+## iPhone Tabs
+
+`ios/GoRead2/App/TabRootView.swift` is the iPhone root. Each tab has its own navigation stack, so switching tabs keeps the user's place in both. The reader hides the tab bar, since its own toolbar takes the bottom of the screen.
+
+| Tab | Shows |
+|-----|-------|
+| Today | The All Articles stream, which on iPad and Mac is a sidebar row. It is not limited to articles published today |
+| Feeds | The subscriptions, each opening its own article list, plus Add Feed and Settings |
+
+An account without feeds starts on Feeds, and adding the first feed switches to Today. Adding or removing a feed reloads Today.
+
+The same article can be loaded under both tabs. `ArticleListViewModel` broadcasts read and star changes, and Mark All Read, so every other loaded list copies them without another request.
 
 ## Article List
 

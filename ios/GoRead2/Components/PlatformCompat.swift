@@ -141,6 +141,17 @@ extension View {
         #endif
     }
 
+    /// Hides the iPhone tab bar on a pushed screen. macOS has no tab bar to
+    /// hide.
+    @ViewBuilder
+    func hidesTabBar() -> some View {
+        #if os(iOS)
+        toolbar(.hidden, for: .tabBar)
+        #else
+        self
+        #endif
+    }
+
     /// Accent-tinted background for the selected row of a split-view list.
     /// Mac lists already highlight the selection in the accent color, and
     /// dim it when the window loses focus, so the override applies only on

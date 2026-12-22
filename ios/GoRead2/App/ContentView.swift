@@ -19,7 +19,7 @@ struct ContentView: View {
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     SplitRootView()
                 } else {
-                    StackRootView()
+                    TabRootView()
                 }
                 #endif
             }

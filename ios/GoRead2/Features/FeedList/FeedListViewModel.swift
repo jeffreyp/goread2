@@ -44,6 +44,8 @@ final class FeedListViewModel: ObservableObject {
     private let launchCache: LaunchCache
     private let connectivity: ConnectivityMonitor
     private var connectivityObserver: AnyCancellable?
+    /// True while `loadIfNeeded` is running.
+    private var isLoadingFirst = false
     /// Off while the initializer fills in the cached data, which needs no
     /// writing back.
     private var savesToCache = false
@@ -107,6 +109,16 @@ final class FeedListViewModel: ObservableObject {
 
     func unreadCount(for feed: Feed) -> Int {
         unreadCounts[feed.id] ?? 0
+    }
+
+    /// Loads from the server unless a first load has finished or is under
+    /// way. Cached data from the last session does not count as loaded, so
+    /// it is always revalidated.
+    func loadIfNeeded() async {
+        guard !hasLoaded, !isLoadingFirst else { return }
+        isLoadingFirst = true
+        await load()
+        isLoadingFirst = false
     }
 
     /// Loads subscriptions and unread counts concurrently. On failure, any

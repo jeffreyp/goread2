@@ -19,6 +19,8 @@ struct ArticleListView: View {
     @EnvironmentObject private var authManager: AuthManager
     @ObservedObject var viewModel: ArticleListViewModel
     let selection: FeedSelection
+    /// Replaces the selection's own title.
+    var title: String?
     var selectedArticleID: Binding<Int?>?
     /// Replaces the default pull-to-refresh (re-querying this list). The
     /// iPad split view passes an action that refreshes every pane at once.
@@ -46,7 +48,7 @@ struct ArticleListView: View {
         // Outside the states above, so the control stays put while a filter
         // loads and is there to switch back from an empty list.
         .safeAreaInset(edge: .top, spacing: 0) { filterBar }
-        .navigationTitle(selection.title)
+        .navigationTitle(title ?? selection.title)
         .inlineNavigationTitle()
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -251,8 +253,9 @@ struct ArticleListView: View {
     }
 }
 
-/// iPhone wrapper for the pushed article list: owns the view model for the
-/// screen's lifetime and hosts the reader's push destination. It keeps the
+/// iPhone wrapper for an article list: keeps the view model for the screen's
+/// lifetime and hosts the reader's push destination. A pushed list makes its
+/// own view model; the Today tab passes the one its root view holds. It keeps the
 /// feed list underneath current without that list refetching when it
 /// reappears: read-state changes are reported through `onUnreadCountChange`,
 /// and pull-to-refresh and Mark All Read end with `refreshUnreadCounts`.
@@ -260,21 +263,26 @@ struct ArticleListScreen: View {
     @StateObject private var viewModel: ArticleListViewModel
 
     private let selection: FeedSelection
+    private let title: String?
     private let onUnreadCountChange: (_ feedID: Int, _ delta: Int) -> Void
     private let refreshUnreadCounts: () async -> Void
 
     init(selection: FeedSelection,
+         title: String? = nil,
+         viewModel: ArticleListViewModel? = nil,
          onUnreadCountChange: @escaping (_ feedID: Int, _ delta: Int) -> Void = { _, _ in },
          refreshUnreadCounts: @escaping () async -> Void = {}) {
         self.selection = selection
+        self.title = title
         self.onUnreadCountChange = onUnreadCountChange
         self.refreshUnreadCounts = refreshUnreadCounts
-        _viewModel = StateObject(wrappedValue: ArticleListViewModel(selection: selection))
+        _viewModel = StateObject(wrappedValue: viewModel ?? ArticleListViewModel(selection: selection))
     }
 
     var body: some View {
         ArticleListView(viewModel: viewModel,
                         selection: selection,
+                        title: title,
                         refreshAction: {
                             await viewModel.load()
                             await refreshUnreadCounts()

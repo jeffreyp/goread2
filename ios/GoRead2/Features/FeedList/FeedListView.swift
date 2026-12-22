@@ -2,9 +2,10 @@ import SwiftUI
 
 /// The app's primary navigation screen: the user's subscribed feeds with
 /// unread counts, plus add, delete, and manual refresh. On iPhone the rows
-/// are navigation links that push an article list; on iPad, where
-/// `sidebarSelection` is provided, the rows drive the split view's sidebar
-/// selection instead.
+/// are navigation links that push an article list, and the merged stream has
+/// its own tab; on iPad and Mac, where `sidebarSelection` is provided, the
+/// rows drive the split view's sidebar selection instead and an All Articles
+/// row opens the merged stream.
 ///
 /// When the server cannot be reached, cached feeds and counts stay on
 /// screen under the same banner the article lists show, giving the time
@@ -65,10 +66,8 @@ struct FeedListView: View {
             viewModel.onSessionExpired = { authManager.sessionExpired() }
             // .task re-fires when a pushed article list pops; only the first
             // appearance should load. The roots keep the unread counts
-            // current after that. Cached data from the last session does
-            // not count as loaded, so it is always revalidated.
-            guard !viewModel.hasLoaded else { return }
-            await viewModel.load()
+            // current after that.
+            await viewModel.loadIfNeeded()
         }
     }
 
@@ -97,9 +96,11 @@ struct FeedListView: View {
 
     @ViewBuilder
     private var feedRows: some View {
-        row(for: .all) {
-            Label("All Articles", systemImage: "tray.full")
-                .badge(viewModel.totalUnread)
+        if sidebarSelection != nil {
+            row(for: .all) {
+                Label("All Articles", systemImage: "tray.full")
+                    .badge(viewModel.totalUnread)
+            }
         }
 
         Section("Subscriptions") {

@@ -68,6 +68,22 @@ final class ArticleListViewModel: ObservableObject {
     /// changes on older articles leave the counts alone.
     private static let unreadCountWindow: TimeInterval = 90 * 24 * 60 * 60
 
+    /// A read or star change made in one list, for the others on screen to
+    /// copy: on iPhone, the Today tab and a list open under Feeds can hold
+    /// the same article.
+    private struct StateChange {
+        enum Kind {
+            case article(id: Int, isRead: Bool, isStarred: Bool)
+            case allRead
+        }
+
+        let source: ObjectIdentifier
+        let kind: Kind
+    }
+
+    private static let stateChanges = PassthroughSubject<StateChange, Never>()
+    private var stateChangeObserver: AnyCancellable?
+
     private let selection: FeedSelection
     private let client: NetworkClient
     private let launchCache: LaunchCache
@@ -115,6 +131,41 @@ final class ArticleListViewModel: ObservableObject {
             .sink { [weak self] isOffline in
                 self?.connectivityChanged(isOffline: isOffline)
             }
+        stateChangeObserver = Self.stateChanges.sink { [weak self] change in
+            self?.apply(change)
+        }
+    }
+
+    /// Copies a change made in another list, which has already sent it to
+    /// the server and adjusted the unread counts.
+    private func apply(_ change: StateChange) {
+        guard change.source != ObjectIdentifier(self) else { return }
+        switch change.kind {
+        case let .article(id, isRead, isStarred):
+            guard let index = articles.firstIndex(where: { $0.id == id }),
+                  articles[index].isRead != isRead || articles[index].isStarred != isStarred else { return }
+            articles[index].isRead = isRead
+            articles[index].isStarred = isStarred
+        case .allRead:
+            setAllRead()
+        }
+    }
+
+    private func setAllRead() {
+        articles = articles.map { article in
+            var article = article
+            article.isRead = true
+            return article
+        }
+    }
+
+    private func broadcast(_ kind: StateChange.Kind) {
+        Self.stateChanges.send(StateChange(source: ObjectIdentifier(self), kind: kind))
+    }
+
+    private func broadcastArticle(at index: Int) {
+        let article = articles[index]
+        broadcast(.article(id: article.id, isRead: article.isRead, isStarred: article.isStarred))
     }
 
     /// Fills the list from the cached first page for the current filter,
@@ -435,6 +486,7 @@ final class ArticleListViewModel: ObservableObject {
               article.isRead != isRead,
               let index = articles.firstIndex(where: { $0.id == article.id }) else { return }
         articles[index].isRead = isRead
+        broadcastArticle(at: index)
         reportUnreadChange(for: article, isRead: isRead)
         do {
             try await client.markRead(articleID: article.id,
@@ -444,6 +496,7 @@ final class ArticleListViewModel: ObservableObject {
         } catch {
             if let index = articles.firstIndex(where: { $0.id == article.id }) {
                 articles[index].isRead = !isRead
+                broadcastArticle(at: index)
             }
             reportUnreadChange(for: article, isRead: !isRead)
             handle(error)
@@ -460,11 +513,13 @@ final class ArticleListViewModel: ObservableObject {
     func toggleStar(_ article: Article) async {
         guard !isOffline, let index = articles.firstIndex(where: { $0.id == article.id }) else { return }
         articles[index].isStarred.toggle()
+        broadcastArticle(at: index)
         do {
             try await client.toggleStar(articleID: article.id)
         } catch {
             if let index = articles.firstIndex(where: { $0.id == article.id }) {
                 articles[index].isStarred.toggle()
+                broadcastArticle(at: index)
             }
             handle(error)
         }
@@ -477,9 +532,8 @@ final class ArticleListViewModel: ObservableObject {
         guard !isOffline else { return }
         do {
             try await client.markAllRead()
-            for index in articles.indices {
-                articles[index].isRead = true
-            }
+            setAllRead()
+            broadcast(.allRead)
         } catch {
             handle(error)
         }
