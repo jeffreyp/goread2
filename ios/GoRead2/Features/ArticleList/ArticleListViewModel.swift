@@ -250,9 +250,13 @@ final class ArticleListViewModel: ObservableObject {
     /// for the initial load, pull-to-refresh, and filter changes.
     func load() async {
         resetEndOfList()
+        let requestedFilter = unreadOnly
         do {
             let page = try await client.getArticles(feedID: selection.apiFeedID,
-                                                    unreadOnly: unreadOnly)
+                                                    unreadOnly: requestedFilter)
+            // The filter changed while this was in flight; the load that
+            // change started owns the list now.
+            guard unreadOnly == requestedFilter else { return }
             firstPageCount = page.articles.count
             firstPageCursor = page.nextCursor
             nextCursor = page.nextCursor
@@ -274,6 +278,7 @@ final class ArticleListViewModel: ObservableObject {
                 Task { await loadContent(for: id) }
             }
         } catch {
+            guard unreadOnly == requestedFilter else { return }
             loadFailed = !(error is CancellationError)
             handle(error)
         }

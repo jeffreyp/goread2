@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Paginated article list for one feed or the merged "All Articles" stream:
-/// infinite scroll via cursor pagination, an unread-only filter, and
-/// pull-to-refresh. Opening an article marks it read immediately. Rows offer
+/// infinite scroll via cursor pagination, an All/Unread control above the
+/// rows, and pull-to-refresh. Opening an article marks it read immediately. Rows offer
 /// star (leading) and mark read/unread (trailing) swipe actions, and the
 /// All Articles list carries a mark-all-read toolbar button (the endpoint is
 /// account-wide, so per-feed lists do not offer it).
@@ -42,6 +42,10 @@ struct ArticleListView: View {
                 articleList
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Outside the states above, so the control stays put while a filter
+        // loads and is there to switch back from an empty list.
+        .safeAreaInset(edge: .top, spacing: 0) { filterBar }
         .navigationTitle(selection.title)
         .inlineNavigationTitle()
         .toolbar {
@@ -53,14 +57,6 @@ struct ArticleListView: View {
                         Label("Mark All Read", systemImage: "checkmark.circle")
                     }
                     .disabled(viewModel.isOffline)
-                }
-                Button {
-                    Task { await viewModel.toggleUnreadFilter() }
-                } label: {
-                    Label("Unread Only",
-                          systemImage: viewModel.unreadOnly
-                              ? "line.3.horizontal.decrease.circle.fill"
-                              : "line.3.horizontal.decrease.circle")
                 }
             }
         }
@@ -101,6 +97,30 @@ struct ArticleListView: View {
                 selectedArticleID.wrappedValue = viewModel.articles.first(where: { !$0.isRead })?.id
             }
         }
+    }
+
+    private var filterBar: some View {
+        Picker("Show", selection: unreadOnlyBinding) {
+            Text("All").tag(false)
+            Text("Unread").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: 240)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+    }
+
+    private var unreadOnlyBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.unreadOnly },
+            set: { unreadOnly in
+                guard unreadOnly != viewModel.unreadOnly else { return }
+                Task { await viewModel.toggleUnreadFilter() }
+            }
+        )
     }
 
     private var articleList: some View {
@@ -159,7 +179,7 @@ struct ArticleListView: View {
                         Label(article.isRead ? "Mark Unread" : "Mark Read",
                               systemImage: article.isRead ? "circle.fill" : "checkmark.circle")
                     }
-                    .tint(.blue)
+                    .tint(.accentColor)
                     .disabled(viewModel.isOffline)
                 }
         }
@@ -179,9 +199,10 @@ struct ArticleListView: View {
 
     @ViewBuilder
     private func row(for article: Article) -> some View {
-        if selectedArticleID != nil {
+        if let selectedArticleID {
             ArticleRow(article: article)
                 .tag(article.id)
+                .selectedRowTint(selectedArticleID.wrappedValue == article.id)
         } else {
             NavigationLink(value: article) {
                 ArticleRow(article: article)
@@ -196,7 +217,7 @@ struct ArticleListView: View {
                            message: viewModel.unreadOnly
                                ? "You've read all your articles. Great job! New articles will appear here as they're published."
                                : "This feed doesn't have any articles yet. Check back later for new content.")
-            // The toolbar filter also switches modes, but it is easy to miss
+            // The control above also switches modes, but it is easy to miss
             // from an empty screen, so the caught-up state offers its own way
             // to reach the read articles.
             if viewModel.unreadOnly {
@@ -271,43 +292,72 @@ struct ArticleListScreen: View {
     }
 }
 
-/// One line in the article list: unread indicator, title, feed name (for the
-/// merged stream) and publication date.
+/// One article in the list: an unread dot beside the feed name and
+/// publication date, the title, and the first lines of the description.
 private struct ArticleRow: View {
     let article: Article
 
+    /// Grows with the text it sits beside.
+    @ScaledMetric(relativeTo: .caption) private var dotSize: CGFloat = 8
+
+    #if os(macOS)
+    // Mac text styles run smaller than their iOS namesakes.
+    private let titleFont = Font.headline
+    private let previewFont = Font.subheadline
+    private let metaFont = Font.subheadline
+    #else
+    private let titleFont = Font.subheadline
+    private let previewFont = Font.footnote
+    private let metaFont = Font.caption
+    #endif
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        let preview = article.description.plainTextPreview()
+
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Circle()
-                .fill(.blue)
-                .frame(width: 8, height: 8)
-                .padding(.top, 6)
+                .fill(Color.accentColor)
+                .frame(width: dotSize, height: dotSize)
                 .opacity(article.isRead ? 0 : 1)
+                .accessibilityLabel("Unread")
+                .accessibilityHidden(article.isRead)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(article.title)
-                    .font(.headline)
-                    .fontWeight(article.isRead ? .regular : .semibold)
-                    .foregroundStyle(article.isRead ? .secondary : .primary)
-                    .lineLimit(2)
-
                 HStack(spacing: 4) {
-                    if article.isStarred {
-                        Image(systemName: "star.fill")
-                            .foregroundStyle(.yellow)
-                    }
                     if let feedTitle = article.feedTitle, !feedTitle.isEmpty {
                         Text(feedTitle)
                             .lineLimit(1)
                         Text("·")
+                            .accessibilityHidden(true)
                     }
                     Text(article.publishedAt, format: .relative(presentation: .named))
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if article.isStarred {
+                        Image(systemName: "star.fill")
+                            .foregroundStyle(.yellow)
+                            .accessibilityLabel("Starred")
+                    }
                 }
-                .font(.caption)
+                .font(metaFont)
                 .foregroundStyle(.secondary)
+
+                Text(article.title)
+                    .font(titleFont)
+                    .fontWeight(article.isRead ? .regular : .semibold)
+                    .foregroundStyle(article.isRead ? .secondary : .primary)
+                    .lineLimit(2)
+
+                if !preview.isEmpty {
+                    Text(preview)
+                        .font(previewFont)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 

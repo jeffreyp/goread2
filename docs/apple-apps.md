@@ -14,6 +14,7 @@ This guide covers local development and testing on a physical device. Release di
 - [Building for macOS](#building-for-macos)
 - [Platform Differences](#platform-differences)
 - [Data Loading](#data-loading)
+- [Article List](#article-list)
 - [Article Reader Actions](#article-reader-actions)
 - [Account Data and Deletion](#account-data-and-deletion)
 - [Menu Bar and Keyboard Shortcuts](#menu-bar-and-keyboard-shortcuts)
@@ -120,6 +121,14 @@ When a list's load fails, its cached data stays on screen. For the feed list tha
 Offline, the reader shows cached content for articles opened before, and the description for the rest. Opening an article leaves it unread. Star and read toggles, Mark All Read, Unsubscribe, and loading further pages are disabled; nothing is queued to send later. When the network path returns, actions are re-enabled, and lists whose load failed reload by themselves.
 
 Marking an article read or unread adjusts the feed list's unread badge locally rather than refetching the counts. Changes to articles published more than 90 days ago leave the badges alone, matching the window the server counts over. The counts resync with the server whenever the app returns to the foreground, after Mark All Read, and on refresh. On iPhone, the feed list loads once and does not refetch when a pushed article list pops back to it.
+
+## Article List
+
+`ios/GoRead2/Features/ArticleList/ArticleListView.swift` draws the list on every platform. Each row shows the feed name and publication date, the title, and up to two lines of the description, which `plainTextPreview` (`ios/GoRead2/Components/PlainTextPreview.swift`) reduces from HTML to plain text. Unread rows carry a dot and a semibold title.
+
+An All/Unread control sits above the rows. It stays in place while a filter loads and when the list is empty. On Mac, the View menu's Unread Only command changes the same setting.
+
+The accent color is the `AccentColor` asset, with separate values for the Increase Contrast setting. It colors the unread dot, controls, and, on iPad, the selected row. On Mac, an accent color chosen in System Settings takes precedence over the asset.
 
 ## Article Reader Actions
 

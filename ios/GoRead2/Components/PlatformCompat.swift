@@ -141,6 +141,19 @@ extension View {
         #endif
     }
 
+    /// Accent-tinted background for the selected row of a split-view list.
+    /// Mac lists already highlight the selection in the accent color, and
+    /// dim it when the window loses focus, so the override applies only on
+    /// iOS, where the system highlight is gray.
+    @ViewBuilder
+    func selectedRowTint(_ isSelected: Bool) -> some View {
+        #if os(iOS)
+        listRowBackground(isSelected ? Color.accentColor.opacity(0.15) : nil)
+        #else
+        self
+        #endif
+    }
+
     /// Opaque sidebar background. The system sidebar list style is
     /// translucent, so on iPad the content column's selected-article
     /// highlight bleeds through in landscape. Mac sidebars are expected to

@@ -33,6 +33,11 @@ struct ArticleReaderView: View {
         currentIndex.map { viewModel.articles[$0] }
     }
 
+    /// The open article's ID while its content is missing.
+    private var missingContentID: Int? {
+        article.flatMap { $0.content.isEmpty ? $0.id : nil }
+    }
+
     var body: some View {
         Group {
             if currentID == ArticleListViewModel.endOfListID {
@@ -69,6 +74,13 @@ struct ArticleReaderView: View {
         .inlineNavigationTitle()
         .toolbar { toolbarContent }
         .webPage(item: $safariItem)
+        .task(id: missingContentID) {
+            // Changing the list's filter reloads its rows without content
+            // while the same article stays open, which the task below does
+            // not see. A fetch already under way makes this a no-op.
+            guard let missingContentID else { return }
+            await viewModel.loadContent(for: missingContentID)
+        }
         .task(id: currentID) {
             guard let article else { return }
             async let read: Void = viewModel.markRead(article)
