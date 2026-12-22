@@ -44,15 +44,18 @@ The Debug value suits the simulator, where localhost is the Mac running `make de
 
 ## App Icon
 
-The app icon lives in `ios/GoRead2/Assets.xcassets/AppIcon.appiconset/AppIcon.png`, a single 1024x1024 opaque PNG that Xcode scales for every context. Its source of truth is `ios/AppIcon.svg`, which adapts the web favicon's branding, a white RSS glyph with reading lines on a blue gradient. After editing the SVG, regenerate the PNG on macOS with:
+The icons live in `ios/GoRead2/Assets.xcassets/AppIcon.appiconset`. Their source of truth is `ios/AppIcon.svg`, which adapts the web favicon's branding, a white RSS glyph with reading lines on a blue gradient. After editing the SVG, regenerate every PNG on macOS with ImageMagick installed:
 
 ```bash
-qlmanage -t -s 1024 -o /tmp ios/AppIcon.svg
-magick /tmp/AppIcon.svg.png -alpha remove -alpha off \
-  PNG24:ios/GoRead2/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+./scripts/generate-app-icons.sh
 ```
 
-`qlmanage` renders the SVG through WebKit, which handles gradients and arc paths that ImageMagick's built-in SVG renderer does not. The `-alpha` flags strip the alpha channel, which App Store Connect rejects in app icons.
+| Files | Platform | Shape |
+|-------|----------|-------|
+| `AppIcon.png` | iOS and iPadOS | One 1024x1024 image, full bleed and opaque. The system rounds the corners, and App Store Connect rejects an alpha channel. |
+| `AppIcon-mac-<pixels>.png` | macOS | Seven sizes from 16 to 1024 pixels, drawn as a rounded rectangle with a clear margin, because older macOS versions show the image exactly as supplied. |
+
+The script renders the SVG with `qlmanage`, which uses WebKit and handles gradients and arc paths that ImageMagick's built-in SVG renderer does not.
 
 ## Building and Running in the Simulator
 
