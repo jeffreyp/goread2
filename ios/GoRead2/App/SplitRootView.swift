@@ -73,8 +73,15 @@ struct SplitRootView: View {
         .onChange(of: feedSelection) { selection in
             selectedArticleID = nil
             articleViewModel = selection.map(makeArticleViewModel)
-            isSearchFocused = selection == .search
+            if selection == .search { focusSearchField() } else { isSearchFocused = false }
         }
+        #if os(macOS)
+        // Opening a result otherwise leaves the cursor in the search field,
+        // where the single-key shortcuts would type.
+        .onChange(of: selectedArticleID) { articleID in
+            if articleID != nil { isSearchFocused = false }
+        }
+        #endif
         // The feed list may already hold the last session's data, which
         // onChange does not report.
         .onAppear { selectAllArticlesIfNeeded() }
@@ -109,7 +116,22 @@ struct SplitRootView: View {
     private func showSearch() {
         if columnVisibility != .all { columnVisibility = .doubleColumn }
         feedSelection = .search
+        focusSearchField()
+    }
+
+    /// Puts the cursor in the search field. A Mac moves it only when the
+    /// value turns true with the field already on screen, and leaves the
+    /// value true when the cursor goes elsewhere, so it is reset first.
+    private func focusSearchField() {
+        #if os(macOS)
+        isSearchFocused = false
+        Task {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            isSearchFocused = feedSelection == .search
+        }
+        #else
         isSearchFocused = true
+        #endif
     }
 
     /// Builds the article list for a sidebar selection, reporting read-state

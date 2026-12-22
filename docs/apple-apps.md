@@ -166,7 +166,7 @@ Starred and Search are tabs on iPhone and sidebar rows on iPad and Mac. Both use
 
 An article that loses its star stays in the Starred list until the list next appears or reloads, so an accidental unstar can be undone.
 
-Search runs on a pause in typing or on Return. It matches titles only, and its results are not cached. The server can return an empty page that has more pages after it, so the list keeps loading until it has results or reaches the last page. On iPad and Mac, ⌘F opens Search; on iOS 17 and macOS 14 or later, it also puts the cursor in the search field.
+Search runs on a pause in typing or on Return. It matches titles only, and its results are not cached. The server can return an empty page that has more pages after it, so the list keeps loading until it has results or reaches the last page. On iPad and Mac, ⌘F opens Search; on iOS 17 and macOS 14 or later, it also puts the cursor in the search field. On a Mac, opening a result takes the cursor out of the field, so the single-key shortcuts act on the article.
 
 ## Article Reader Actions
 
