@@ -33,6 +33,7 @@ A user's manual refresh, `POST /api/feeds/refresh`, fetches only that user's fee
 - **Concurrent projections.** `projectArticleRefs` runs the per-feed projection queries in parallel, at most `maxConcurrentFeedProjections` (25) at a time, so a user with 50 feeds waits for about two rounds of queries per page.
 - **Deferred unsubscribe cleanup.** `UnsubscribeUserFromFeed` deletes only the `UserFeed` record. The daily `/cron/cleanup-orphaned-articles` job, through `CleanupOrphanedUserArticles`, later deletes `UserArticle` records for feeds the user no longer follows, once they are more than 7 days old. Article lists exclude unsubscribed feeds in the meantime.
 - **Batch writes.** On subscribing, `BatchSetUserArticleStatus` writes the user's state for the feed's articles in one call rather than one write per article.
+- **Title search.** Datastore has no text search, so `SearchUserArticlesPaginated` in `datastore_article_lists.go` reads titles with projection queries and matches them in the server. It reads up to 500 titles per feed per round and four rounds per request.
 - **Indexes.** The composite indexes that Datastore queries need are in `index.yaml`, deployed with each staging deploy.
 - **Slow query logging.** Datastore operations that take longer than 200 ms are logged by `logSlowQuery` in `datastore.go`. The SQLite implementation does not log slow queries.
 

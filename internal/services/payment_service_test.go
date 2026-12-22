@@ -111,6 +111,12 @@ func (m *mockDBPayment) GetUserArticlesPaginated(int, int, string, bool) (*datab
 	return &database.ArticlePaginationResult{}, nil
 }
 func (m *mockDBPayment) GetUserFeedArticles(int, int) ([]database.Article, error) { return nil, nil }
+func (m *mockDBPayment) GetUserStarredArticlesPaginated(int, int, string) (*database.ArticlePaginationResult, error) {
+	return &database.ArticlePaginationResult{}, nil
+}
+func (m *mockDBPayment) SearchUserArticlesPaginated(int, string, int, string) (*database.ArticlePaginationResult, error) {
+	return &database.ArticlePaginationResult{}, nil
+}
 func (m *mockDBPayment) GetUserFeedArticlesPaginated(int, int, int, string, bool) (*database.ArticlePaginationResult, error) {
 	return &database.ArticlePaginationResult{}, nil
 }

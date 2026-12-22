@@ -414,6 +414,38 @@ curl "http://localhost:8080/api/articles/1" \
   -H "Cookie: session_id=your-session-cookie"
 ```
 
+### `GET /api/articles/starred`
+List the user's starred articles from subscribed feeds.
+
+**Parameters**: `limit` and `cursor`, as for [`GET /api/feeds/:id/articles`](#get-apifeedsidarticles).
+
+**Response**: `200 OK` with the same shape and order as `GET /api/feeds/:id/articles`. On Datastore, an account with more than 2,000 starred articles gets only 2,000 of them.
+
+### `POST /api/articles/search`
+Search article titles in subscribed feeds. The request changes nothing. It is a `POST`, and so needs a CSRF token, to keep search terms out of request logs, which record URLs.
+
+**Parameters**: `limit` and `cursor` in the query string, as for [`GET /api/feeds/:id/articles`](#get-apifeedsidarticles).
+
+**Request Body**:
+```json
+{
+  "query": "static site"
+}
+```
+
+An article matches when its title contains every word of `query`, in any order and ignoring case. `query` can have up to 200 characters.
+
+**Response**: `200 OK` with the same shape and order as `GET /api/feeds/:id/articles`, or `400 Bad Request` for an empty or overlong query. A search reads a limited number of titles per request, so a page can have fewer than `limit` articles, or none, and still have a `next_cursor`. The results are complete only when `next_cursor` is empty.
+
+**Example**:
+```bash
+curl -X POST "http://localhost:8080/api/articles/search?limit=50" \
+  -H "Cookie: session_id=your-session-cookie" \
+  -H "X-CSRF-Token: your-csrf-token" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "static site"}'
+```
+
 ### `GET /api/feeds/:id/articles`
 Get articles for a specific feed.
 

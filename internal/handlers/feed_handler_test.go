@@ -33,6 +33,8 @@ type mockDBFeedHandler struct {
 	mockUserFeeds                 []database.Feed
 	articlesDeleted               int
 	capturedPaginationLimit       int
+	capturedQuery                 string
+	capturedCursor                string
 	mockUser                      *database.User
 	shouldFailGetUserByID         bool
 	mockFeedCount                 int
@@ -130,6 +132,22 @@ func (m *mockDBFeedHandler) GetUserFeedArticles(int, int) ([]database.Article, e
 	}
 	return m.mockFeedArticles, nil
 }
+func (m *mockDBFeedHandler) GetUserStarredArticlesPaginated(_, limit int, cursor string) (*database.ArticlePaginationResult, error) {
+	return m.articleListPage("", limit, cursor)
+}
+
+func (m *mockDBFeedHandler) SearchUserArticlesPaginated(_ int, query string, limit int, cursor string) (*database.ArticlePaginationResult, error) {
+	return m.articleListPage(query, limit, cursor)
+}
+
+func (m *mockDBFeedHandler) articleListPage(query string, limit int, cursor string) (*database.ArticlePaginationResult, error) {
+	if m.shouldFailGetUserFeedArticles {
+		return nil, errors.New("database error")
+	}
+	m.capturedQuery, m.capturedPaginationLimit, m.capturedCursor = query, limit, cursor
+	return &database.ArticlePaginationResult{Articles: m.mockFeedArticles, NextCursor: m.mockNextCursor}, nil
+}
+
 func (m *mockDBFeedHandler) GetUserFeedArticlesPaginated(userID, feedID, limit int, cursor string, unreadOnly bool) (*database.ArticlePaginationResult, error) {
 	if m.shouldFailGetUserFeedArticles {
 		return nil, errors.New("database error")

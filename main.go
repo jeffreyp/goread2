@@ -355,6 +355,8 @@ func main() {
 		api.GET("/account/export", auth.RateLimitMiddleware(exportRateLimiter), accountHandler.ExportData)
 		api.DELETE("/account", accountHandler.DeleteAccount)
 		api.GET("/articles/:id", articleHandler.GetArticle)
+		api.GET("/articles/starred", feedHandler.GetStarredArticles)
+		api.POST("/articles/search", feedHandler.SearchArticles)
 		api.POST("/articles/:id/read", feedHandler.MarkRead)
 		api.POST("/articles/:id/star", feedHandler.ToggleStar)
 		api.POST("/articles/mark-all-read", feedHandler.MarkAllRead)

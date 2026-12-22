@@ -8,7 +8,9 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jeffreyp/goread2/internal/auth"
@@ -183,6 +185,63 @@ func parseArticlePaginationParams(c *gin.Context) (limit int, cursor string, unr
 	}
 
 	return limit, cursor, unreadOnly
+}
+
+// GetStarredArticles lists the user's starred articles.
+func (fh *FeedHandler) GetStarredArticles(c *gin.Context) {
+	user, exists := auth.GetUserFromContext(c)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "You must be signed in to access this resource."})
+		return
+	}
+
+	limit, cursor, _ := parseArticlePaginationParams(c)
+	result, err := fh.feedService.GetUserStarredArticlesPaginated(user.ID, limit, cursor)
+	if err != nil {
+		log.Printf("Failed to list starred articles for user %d: %v", user.ID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve your starred articles. Please try again."})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"articles": result.Articles, "next_cursor": result.NextCursor})
+}
+
+// maxSearchQueryLength is in characters.
+const maxSearchQueryLength = 200
+
+// SearchArticles finds articles by title. It is a POST so that search terms
+// stay out of the request logs, which record URLs.
+func (fh *FeedHandler) SearchArticles(c *gin.Context) {
+	user, exists := auth.GetUserFromContext(c)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "You must be signed in to access this resource."})
+		return
+	}
+
+	var req struct {
+		Query string `json:"query"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The search request is not valid."})
+		return
+	}
+	query := strings.TrimSpace(req.Query)
+	if query == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Enter a word to search for."})
+		return
+	}
+	if utf8.RuneCountInString(query) > maxSearchQueryLength {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The search is too long. Use 200 characters or fewer."})
+		return
+	}
+
+	limit, cursor, _ := parseArticlePaginationParams(c)
+	result, err := fh.feedService.SearchUserArticlesPaginated(user.ID, query, limit, cursor)
+	if err != nil {
+		log.Printf("Article search failed for user %d: %v", user.ID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to search your articles. Please try again."})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"articles": result.Articles, "next_cursor": result.NextCursor})
 }
 
 func (fh *FeedHandler) GetArticles(c *gin.Context) {

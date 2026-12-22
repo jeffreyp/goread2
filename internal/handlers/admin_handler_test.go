@@ -131,6 +131,12 @@ func (m *mockDBAdminHandler) GetUserArticlesPaginated(int, int, string, bool) (*
 func (m *mockDBAdminHandler) GetUserFeedArticles(int, int) ([]database.Article, error) {
 	return nil, nil
 }
+func (m *mockDBAdminHandler) GetUserStarredArticlesPaginated(int, int, string) (*database.ArticlePaginationResult, error) {
+	return &database.ArticlePaginationResult{}, nil
+}
+func (m *mockDBAdminHandler) SearchUserArticlesPaginated(int, string, int, string) (*database.ArticlePaginationResult, error) {
+	return &database.ArticlePaginationResult{}, nil
+}
 func (m *mockDBAdminHandler) GetUserFeedArticlesPaginated(int, int, int, string, bool) (*database.ArticlePaginationResult, error) {
 	return &database.ArticlePaginationResult{}, nil
 }

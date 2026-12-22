@@ -77,6 +77,11 @@ type Database interface {
 	GetUserArticlesPaginated(userID int, limit int, cursor string, unreadOnly bool) (*ArticlePaginationResult, error)
 	GetUserFeedArticles(userID, feedID int) ([]Article, error)
 	GetUserFeedArticlesPaginated(userID, feedID int, limit int, cursor string, unreadOnly bool) (*ArticlePaginationResult, error)
+	// GetUserStarredArticlesPaginated and SearchUserArticlesPaginated cover
+	// subscribed feeds only, newest first. A search matches titles that
+	// contain every word of query, and can return a short page with a cursor.
+	GetUserStarredArticlesPaginated(userID, limit int, cursor string) (*ArticlePaginationResult, error)
+	SearchUserArticlesPaginated(userID int, query string, limit int, cursor string) (*ArticlePaginationResult, error)
 	GetArticleByID(userID, articleID int) (*Article, error)
 
 	// User article status methods
@@ -973,22 +978,40 @@ func (db *DB) GetUserArticles(userID int) ([]Article, error) {
 	return result.Articles, nil
 }
 
+// articleFilter narrows an article list. The zero value lists everything in
+// the user's feeds.
+type articleFilter struct {
+	feedID      int
+	unreadOnly  bool
+	starredOnly bool
+	// matchTitle, if set, keeps only articles whose title it accepts.
+	matchTitle func(title string) bool
+}
+
+func (db *DB) GetUserStarredArticlesPaginated(userID, limit int, cursor string) (*ArticlePaginationResult, error) {
+	return db.getUserArticlesPaginated(userID, articleFilter{starredOnly: true}, limit, cursor)
+}
+
+func (db *DB) SearchUserArticlesPaginated(userID int, query string, limit int, cursor string) (*ArticlePaginationResult, error) {
+	return db.getUserArticlesPaginated(userID, articleFilter{matchTitle: titleMatcher(query)}, limit, cursor)
+}
+
 // GetUserArticlesPaginated fetches user articles with cursor-based pagination
 // Uses keyset pagination for efficient querying without scanning skipped rows
 func (db *DB) GetUserArticlesPaginated(userID int, limit int, cursor string, unreadOnly bool) (*ArticlePaginationResult, error) {
-	return db.getUserArticlesPaginated(userID, 0, limit, cursor, unreadOnly)
+	return db.getUserArticlesPaginated(userID, articleFilter{unreadOnly: unreadOnly}, limit, cursor)
 }
 
 // GetUserFeedArticlesPaginated fetches a single feed's articles with the same cursor-based
 // pagination as GetUserArticlesPaginated. Returns an empty result if the user isn't
 // subscribed to feedID, since the underlying query requires a user_feeds match.
 func (db *DB) GetUserFeedArticlesPaginated(userID, feedID int, limit int, cursor string, unreadOnly bool) (*ArticlePaginationResult, error) {
-	return db.getUserArticlesPaginated(userID, feedID, limit, cursor, unreadOnly)
+	return db.getUserArticlesPaginated(userID, articleFilter{feedID: feedID, unreadOnly: unreadOnly}, limit, cursor)
 }
 
 // getUserArticlesPaginated backs both GetUserArticlesPaginated and GetUserFeedArticlesPaginated.
 // feedID of 0 means "all of the user's feeds"; a nonzero feedID restricts to that one feed.
-func (db *DB) getUserArticlesPaginated(userID, feedID int, limit int, cursor string, unreadOnly bool) (*ArticlePaginationResult, error) {
+func (db *DB) getUserArticlesPaginated(userID int, filter articleFilter, limit int, cursor string) (*ArticlePaginationResult, error) {
 	baseQuery := `SELECT a.id, a.feed_id, f.title as feed_title, a.title, a.url, a.description, a.author,
 			  a.published_at, a.created_at,
 			  COALESCE(ua.is_read, 0) as is_read,
@@ -1001,14 +1024,18 @@ func (db *DB) getUserArticlesPaginated(userID, feedID int, limit int, cursor str
 
 	args := []interface{}{userID, userID}
 
-	if feedID != 0 {
+	if filter.feedID != 0 {
 		baseQuery += ` AND a.feed_id = ?`
-		args = append(args, feedID)
+		args = append(args, filter.feedID)
 	}
 
 	// Add unread filter if requested
-	if unreadOnly {
+	if filter.unreadOnly {
 		baseQuery += ` AND COALESCE(ua.is_read, 0) = 0`
+	}
+
+	if filter.starredOnly {
+		baseQuery += ` AND ua.is_starred = 1`
 	}
 
 	// Apply keyset pagination if cursor is provided
@@ -1025,8 +1052,11 @@ func (db *DB) getUserArticlesPaginated(userID, feedID int, limit int, cursor str
 	}
 
 	// Fetch one extra row to detect whether more results exist
-	baseQuery += ` ORDER BY a.published_at DESC, a.id DESC LIMIT ?`
-	args = append(args, limit+paginationOverfetch)
+	baseQuery += ` ORDER BY a.published_at DESC, a.id DESC`
+	if filter.matchTitle == nil {
+		baseQuery += ` LIMIT ?`
+		args = append(args, limit+paginationOverfetch)
+	}
 
 	rows, err := db.Query(baseQuery, args...)
 	if err != nil {
@@ -1034,8 +1064,8 @@ func (db *DB) getUserArticlesPaginated(userID, feedID int, limit int, cursor str
 	}
 	defer func() { _ = rows.Close() }()
 
-	var articles []Article
-	for rows.Next() {
+	articles := []Article{}
+	for len(articles) < limit+paginationOverfetch && rows.Next() {
 		var article Article
 		err := rows.Scan(&article.ID, &article.FeedID, &article.FeedTitle, &article.Title, &article.URL,
 			&article.Description, &article.Author,
@@ -1043,7 +1073,13 @@ func (db *DB) getUserArticlesPaginated(userID, feedID int, limit int, cursor str
 		if err != nil {
 			return nil, err
 		}
+		if filter.matchTitle != nil && !filter.matchTitle(article.Title) {
+			continue
+		}
 		articles = append(articles, article)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	// Determine if there are more results and generate next cursor

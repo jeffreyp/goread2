@@ -128,6 +128,12 @@ func (m *mockDBForSub) GetUserArticlesPaginated(int, int, string, bool) (*databa
 	return &database.ArticlePaginationResult{}, nil
 }
 func (m *mockDBForSub) GetUserFeedArticles(int, int) ([]database.Article, error) { return nil, nil }
+func (m *mockDBForSub) GetUserStarredArticlesPaginated(int, int, string) (*database.ArticlePaginationResult, error) {
+	return &database.ArticlePaginationResult{}, nil
+}
+func (m *mockDBForSub) SearchUserArticlesPaginated(int, string, int, string) (*database.ArticlePaginationResult, error) {
+	return &database.ArticlePaginationResult{}, nil
+}
 func (m *mockDBForSub) GetUserFeedArticlesPaginated(int, int, int, string, bool) (*database.ArticlePaginationResult, error) {
 	return &database.ArticlePaginationResult{}, nil
 }

@@ -18,6 +18,16 @@ indexes:
   - name: published_at
     direction: desc
 
+# Index for searching article titles, newest first, without reading the articles
+# Used in: SearchUserArticlesPaginated(userID, query)
+# Query: Article.FilterField("feed_id", "=", feedID).Order("-published_at").Project("published_at", "title")
+- kind: Article
+  properties:
+  - name: feed_id
+  - name: published_at
+    direction: desc
+  - name: title
+
 # Index for UserFeed queries with multiple filters
 # Used in: SubscribeUserToFeed() and GetUserFeedArticles() subscription check
 # Query: UserFeed.FilterField("user_id", "=", userID).FilterField("feed_id", "=", feedID)

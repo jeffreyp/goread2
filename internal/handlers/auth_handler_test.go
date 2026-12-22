@@ -50,6 +50,12 @@ func (m *mockDBAuthHandler) GetUserArticlesPaginated(int, int, string, bool) (*d
 func (m *mockDBAuthHandler) GetUserFeedArticles(int, int) ([]database.Article, error) {
 	return nil, nil
 }
+func (m *mockDBAuthHandler) GetUserStarredArticlesPaginated(int, int, string) (*database.ArticlePaginationResult, error) {
+	return &database.ArticlePaginationResult{}, nil
+}
+func (m *mockDBAuthHandler) SearchUserArticlesPaginated(int, string, int, string) (*database.ArticlePaginationResult, error) {
+	return &database.ArticlePaginationResult{}, nil
+}
 func (m *mockDBAuthHandler) GetUserFeedArticlesPaginated(int, int, int, string, bool) (*database.ArticlePaginationResult, error) {
 	return &database.ArticlePaginationResult{}, nil
 }

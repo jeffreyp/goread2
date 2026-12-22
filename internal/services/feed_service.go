@@ -369,6 +369,14 @@ func (fs *FeedService) GetUserFeedArticlesPaginated(userID, feedID int, limit in
 	return fs.db.GetUserFeedArticlesPaginated(userID, feedID, limit, cursor, unreadOnly)
 }
 
+func (fs *FeedService) GetUserStarredArticlesPaginated(userID, limit int, cursor string) (*database.ArticlePaginationResult, error) {
+	return fs.db.GetUserStarredArticlesPaginated(userID, limit, cursor)
+}
+
+func (fs *FeedService) SearchUserArticlesPaginated(userID int, query string, limit int, cursor string) (*database.ArticlePaginationResult, error) {
+	return fs.db.SearchUserArticlesPaginated(userID, query, limit, cursor)
+}
+
 func (fs *FeedService) GetArticleByID(userID, articleID int) (*database.Article, error) {
 	return fs.db.GetArticleByID(userID, articleID)
 }
