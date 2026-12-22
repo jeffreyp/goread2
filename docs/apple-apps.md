@@ -155,15 +155,19 @@ The accent color is the `AccentColor` asset, with separate values for the Increa
 
 ## Article Reader Actions
 
-The reader carries its actions in one toolbar group, placed in the bottom bar on iOS and iPadOS and in the window toolbar on macOS, which has no bottom bar. `ios/GoRead2/Features/ArticleReader/ArticleReaderView.swift` builds the group; the navigation controls are always present and the rest appear once an article is loaded.
+The reader carries its main actions in one toolbar group, placed in the bottom bar on iOS and iPadOS and in the window toolbar on macOS, which has no bottom bar. Text Size and Mark Unread are in the navigation bar on iOS and iPadOS, and join the rest on macOS. `ios/GoRead2/Features/ArticleReader/ArticleReaderView.swift` builds the group; the navigation controls are always present and the rest appear once an article is loaded.
 
 | Action | SF Symbol | Behaviour |
 |--------|-----------|-----------|
 | Previous Article | `chevron.up` | Moves back one article, and from the end-of-list page to the last article |
 | Next Article | `chevron.down` | Moves forward one article, or to the end-of-list page past the last one |
+| Text Size | `textformat.size` | Opens a menu that makes the text bigger, smaller, or its actual size |
+| Mark Unread | `envelope.badge`, or `envelope.open` for Mark Read | Toggles the read state. Disabled offline |
 | Star | `star`, filled when starred | Toggles the starred flag through the shared list view model |
 | Open in Browser | `safari` | Opens the article's source URL outside the reader's `WKWebView`. Hidden when the article carries no http or https URL |
 | Share | `square.and.arrow.up` | Raises the system share sheet for the source URL |
+
+The text size is a multiple of the system's Dynamic Type size, from 80% to 200%, and is kept on the device (`ios/GoRead2/Features/ArticleReader/ReaderTextSize.swift`). The app applies it by setting a CSS variable on the open page, which keeps the scroll position.
 
 Moving forward from the last article always leads somewhere, whatever the read state of the list, so Next Article is enabled on the last article. `ArticleListViewModel.destination(from:offset:)` decides where, for the toolbar buttons, the swipe gestures, the j and k keys, and the Mac menu commands alike. Moving forward from the last loaded article lands on the end-of-list page at once, without waiting for another page:
 
@@ -174,7 +178,7 @@ From the end-of-list page, moving back returns to the article it follows and con
 
 Open in Browser and links tapped inside the article content take the same path, `webPage(item:)` in `SafariView.swift`: an `SFSafariViewController` sheet on iOS and iPadOS, the default browser on macOS. Links with other schemes, such as `mailto`, go to the system handler instead.
 
-The reader's `WKWebView` treats feed content as untrusted, although the server sanitizes it. JavaScript is disabled, and the only main-frame navigations it permits are the page the reader itself loads and tapped links, which leave the reader as described above. Anything else the content attempts, such as a meta refresh or a form submission, is cancelled.
+The reader's `WKWebView` treats feed content as untrusted, although the server sanitizes it. The page's own JavaScript is disabled, and the only main-frame navigations it permits are the page the reader itself loads and tapped links, which leave the reader as described above. Anything else the content attempts, such as a meta refresh or a form submission, is cancelled.
 
 On macOS the same action is also a View menu command, ⌘⏎, published through `ReaderActions` like the other article commands and greyed out under the same rule as the toolbar button.
 
@@ -203,12 +207,15 @@ The File menu replaces the standard New Window group, which frees ⌘N for addin
 | View | Next Article | ⌘↓ |
 | View | Previous Article | ⌘↑ |
 | View | Open in Browser | ⌘⏎ |
+| View | Make Text Bigger | ⌘+ |
+| View | Make Text Smaller | ⌘- |
+| View | Actual Size | ⌘0 |
 | View | Unread Only | ⇧⌘U |
 | View | Mark All Read | ⇧⌘K |
 
 Unread Only is a toggle and carries a checkmark while the filter is on.
 
-The single-key shortcuts the split view registers apply on iPad and Mac alike: `j` and `k` move between articles, `m` toggles read, `s` toggles the star, and `r` refreshes every pane.
+The single-key shortcuts the split view registers apply on iPad and Mac alike: `j` and `k` move between articles, `m` toggles read, `s` toggles the star, and `r` refreshes every pane. The text size shortcuts in the table also work on iPad.
 
 ## Running on a Physical Device
 

@@ -14,6 +14,8 @@ struct ArticleWebView: PlatformViewRepresentable {
     /// arrive; renders shimmer lines in place of the body rather than the
     /// truncated description.
     var showsContentPlaceholder = false
+    /// Multiplies the page's text size.
+    var textScale = 1.0
     let onLinkTap: (URL) -> Void
     var onSwipe: ((Int) -> Void)?
 
@@ -66,6 +68,11 @@ struct ArticleWebView: PlatformViewRepresentable {
     private func updateWebView(_ webView: WKWebView, context: Context) {
         context.coordinator.onLinkTap = onLinkTap
         context.coordinator.onSwipe = onSwipe
+        if context.coordinator.textScale != textScale {
+            // Applied in place: a reload would lose the scroll position.
+            context.coordinator.textScale = textScale
+            context.coordinator.applyTextScale(to: webView)
+        }
         let state = PageState(articleID: article.id,
                               hasContent: !article.content.isEmpty,
                               showsPlaceholder: showsContentPlaceholder)
@@ -75,7 +82,9 @@ struct ArticleWebView: PlatformViewRepresentable {
         // The article URL as base resolves relative image and link paths in
         // feed content.
         context.coordinator.pageNavigation = webView.loadHTMLString(
-            Self.page(for: article, showsContentPlaceholder: showsContentPlaceholder),
+            Self.page(for: article,
+                      showsContentPlaceholder: showsContentPlaceholder,
+                      textScale: textScale),
             baseURL: URL(string: article.url))
         #if os(iOS)
         if !isSameArticle {
@@ -110,6 +119,7 @@ struct ArticleWebView: PlatformViewRepresentable {
         var onLinkTap: (URL) -> Void
         var onSwipe: ((Int) -> Void)?
         var loadedPage: PageState?
+        var textScale = 1.0
         /// The navigation started by the latest `loadHTMLString`, held until
         /// it finishes or fails. While it is set, main-frame navigations are
         /// treated as that load; afterwards none are allowed.
@@ -117,6 +127,13 @@ struct ArticleWebView: PlatformViewRepresentable {
 
         init(onLinkTap: @escaping (URL) -> Void) {
             self.onLinkTap = onLinkTap
+        }
+
+        /// Sets the stylesheet's --text-scale. The app may run script in the
+        /// page even though the page's own is disabled.
+        func applyTextScale(to webView: WKWebView) {
+            webView.evaluateJavaScript(
+                "document.documentElement.style.setProperty('--text-scale', '\(textScale)')")
         }
 
         func webView(_ webView: WKWebView,
@@ -143,6 +160,8 @@ struct ArticleWebView: PlatformViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // Covers a change made while the page was loading.
+            applyTextScale(to: webView)
             endPageNavigation(navigation)
         }
 
@@ -183,7 +202,8 @@ struct ArticleWebView: PlatformViewRepresentable {
     /// date), and the feed-provided content HTML. While the full content is
     /// loading, shimmer lines stand in for the body, matching the web app's
     /// article skeleton.
-    static func page(for article: Article, showsContentPlaceholder: Bool = false) -> String {
+    static func page(for article: Article, showsContentPlaceholder: Bool = false,
+                     textScale: Double = 1) -> String {
         var meta = [String]()
         if let feedTitle = article.feedTitle, !feedTitle.isEmpty {
             meta.append(escape(feedTitle))
@@ -204,16 +224,18 @@ struct ArticleWebView: PlatformViewRepresentable {
 
         return """
         <!DOCTYPE html>
-        <html>
+        <html style="--text-scale: \(textScale)">
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>\(stylesheet)</style>
         </head>
         <body>
+        <main>
         <h1 class="title">\(escape(article.title))</h1>
         <div class="meta">\(meta.joined(separator: " · "))</div>
         <div class="content">\(body)</div>
+        </main>
         </body>
         </html>
         """
@@ -223,6 +245,7 @@ struct ArticleWebView: PlatformViewRepresentable {
     /// system font standing in for Inter and a prefers-color-scheme block for
     /// Dark Mode. The `-apple-system-body` font keyword makes the base size
     /// track the Dynamic Type setting, so every other size is relative (em).
+    /// The reader's own text size multiplies that base.
     private static let stylesheet = """
     :root { color-scheme: light dark; }
     body {
@@ -235,6 +258,7 @@ struct ArticleWebView: PlatformViewRepresentable {
         -webkit-text-size-adjust: 100%;
         overflow-wrap: break-word;
     }
+    main { font-size: calc(var(--text-scale, 1) * 1em); }
     h1.title {
         font-size: 1.5em;
         font-weight: 600;

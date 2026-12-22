@@ -141,6 +141,21 @@ extension View {
         #endif
     }
 
+    /// Keeps a menu open after a choice, for controls people press several
+    /// times in a row. iOS gained this in 16.4; elsewhere the menu closes.
+    @ViewBuilder
+    func staysOpenOnSelection() -> some View {
+        #if os(iOS)
+        if #available(iOS 16.4, *) {
+            menuActionDismissBehavior(.disabled)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
     /// Hides the iPhone tab bar on a pushed screen. macOS has no tab bar to
     /// hide.
     @ViewBuilder

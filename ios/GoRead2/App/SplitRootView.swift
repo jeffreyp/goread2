@@ -170,6 +170,10 @@ struct SplitRootView: View {
                 .keyboardShortcut("s", modifiers: [])
             Button("Refresh Feeds") { Task { await refreshAllPanes() } }
                 .keyboardShortcut("r", modifiers: [])
+            #if os(iOS)
+            // Macs have these in the View menu.
+            ReaderTextSizeButtons()
+            #endif
         }
         .opacity(0)
         .accessibilityHidden(true)

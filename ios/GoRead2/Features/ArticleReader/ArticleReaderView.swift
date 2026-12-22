@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Full-article reading screen: the content renders in a WKWebView, and a
 /// bottom toolbar carries previous/next navigation, star, open-in-browser,
-/// and share. Swiping left/right on the content also moves to the
+/// and share. Text size and mark read/unread sit at the top on iOS, and with
+/// the rest in the window toolbar on macOS. Swiping left/right on the content also moves to the
 /// next/previous article. Opening an article (including via previous/next)
 /// marks it read. The standard edge-swipe pops back to the article list.
 /// Advancing past the last loaded article always lands on an end-of-list
@@ -23,6 +24,7 @@ struct ArticleReaderView: View {
     @ObservedObject var viewModel: ArticleListViewModel
     @Binding var currentID: Int
     @State private var safariItem: SafariItem?
+    @AppStorage(ReaderTextSize.storageKey) private var textSize = ReaderTextSize.standard
     @Environment(\.openURL) private var openURL
 
     private var currentIndex: Int? {
@@ -46,6 +48,7 @@ struct ArticleReaderView: View {
                 ArticleWebView(article: article,
                                showsContentPlaceholder: article.content.isEmpty
                                    && !viewModel.contentUnavailable.contains(article.id),
+                               textScale: textSize.scale,
                                onLinkTap: { url in
                     if let item = SafariItem(url) {
                         safariItem = item
@@ -100,6 +103,29 @@ struct ArticleReaderView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if let article {
+                Menu {
+                    Section("Text Size: \(textSize.percentage)") {
+                        ReaderTextSizeButtons()
+                    }
+                } label: {
+                    Label("Text Size", systemImage: "textformat.size")
+                }
+                .staysOpenOnSelection()
+
+                // Opening an article marks it read, so this is mostly for
+                // keeping one to return to.
+                Button {
+                    Task { await viewModel.setRead(article, isRead: !article.isRead) }
+                } label: {
+                    Label(article.isRead ? "Mark Unread" : "Mark Read",
+                          systemImage: article.isRead ? "envelope.badge" : "envelope.open")
+                }
+                .disabled(viewModel.isOffline)
+            }
+        }
+
         ToolbarItemGroup(placement: readerToolbarPlacement) {
             Button {
                 move(-1)

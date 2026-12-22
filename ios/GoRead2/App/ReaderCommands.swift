@@ -75,6 +75,8 @@ struct ReaderCommands: Commands {
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(actions?.openArticleInBrowser == nil)
             Divider()
+            ReaderTextSizeButtons()
+            Divider()
             unreadOnlyItem
             Button("Mark All Read") { actions?.markAllRead?() }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
