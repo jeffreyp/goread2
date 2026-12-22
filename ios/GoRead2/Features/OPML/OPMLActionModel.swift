@@ -1,16 +1,16 @@
-#if os(macOS)
 import Foundation
 
-/// State behind the File menu's OPML commands: the open panel's presentation
-/// flag, the finished export awaiting the save panel, and the result
-/// messages. The Settings window runs the same transfers through
-/// `SettingsViewModel`, so the menu commands work without opening it.
+/// State behind OPML actions outside the settings screen, which are the Mac
+/// File menu's commands and the iOS feed list's import button: the open
+/// panel's presentation flag, the finished export awaiting the save panel,
+/// and the result messages. The settings screen runs the same transfers
+/// through `SettingsViewModel`.
 @MainActor
 final class OPMLActionModel: ObservableObject {
     @Published var isImporting = false
     @Published var export: ExportedFile?
-    /// The one result message on screen, if any. A single alert carries both
-    /// outcomes, since only one can be pending at a time.
+    /// The one result message on screen, if any, for either outcome: an alert
+    /// on the Mac, and text below the import button on iOS.
     @Published var alert: OPMLAlert?
     /// True while an import or export request is in flight; the menu
     /// commands stay enabled, but a second request is ignored.
@@ -19,9 +19,6 @@ final class OPMLActionModel: ObservableObject {
     /// Called when the API reports 401, matching the other screens: the
     /// session is gone server-side and the app returns to the login screen.
     var onSessionExpired: () -> Void = {}
-    /// Called after a successful import, so the feed list picks up the new
-    /// subscriptions.
-    var onImported: () async -> Void = {}
 
     private let transfer: OPMLTransfer
 
@@ -31,6 +28,7 @@ final class OPMLActionModel: ObservableObject {
 
     func beginImport() {
         guard !isBusy else { return }
+        alert = nil
         isImporting = true
     }
 
@@ -40,7 +38,6 @@ final class OPMLActionModel: ObservableObject {
         do {
             let confirmation = try await transfer.importFile(at: url)
             alert = OPMLAlert(title: "OPML Import", message: confirmation)
-            await onImported()
         } catch {
             handle(error)
         }
@@ -83,4 +80,3 @@ struct OPMLAlert: Identifiable {
     let title: String
     let message: String
 }
-#endif

@@ -26,11 +26,7 @@ struct OfflineBanner: View {
     private func message(now: Date) -> String {
         let reason = isOffline ? "Offline" : "Couldn't refresh"
         guard let fetchedAt else { return "\(reason) · Showing saved articles" }
-        // A fetch moments ago reads better as "just now" than "in 0 seconds".
-        let age = fetchedAt > now.addingTimeInterval(-60)
-            ? "just now"
-            : fetchedAt.formatted(.relative(presentation: .named, unitsStyle: .wide))
-        return "\(reason) · Last updated \(age)"
+        return "\(reason) · Last updated \(fetchedAt.relativeAge(now: now))"
     }
 }
 

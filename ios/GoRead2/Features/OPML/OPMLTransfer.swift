@@ -5,6 +5,11 @@ import UniformTypeIdentifiers
 /// The OPML import and export API calls, shared by the settings screen and,
 /// on macOS, the File menu commands.
 struct OPMLTransfer {
+    /// Posted on the main actor after an import from anywhere in the app,
+    /// even one that failed part way, so the feed list picks up the new
+    /// subscriptions.
+    static let didImport = Notification.Name("OPMLTransfer.didImport")
+
     private let client: NetworkClient
 
     init(client: NetworkClient = .shared) {
@@ -19,10 +24,24 @@ struct OPMLTransfer {
             if accessing { url.stopAccessingSecurityScopedResource() }
         }
         let data = try Data(contentsOf: url)
-        let count = try await client.importOPML(data, filename: url.lastPathComponent)
+        let count: Int
+        do {
+            count = try await client.importOPML(data, filename: url.lastPathComponent)
+        } catch {
+            // The server keeps the feeds it added before failing, such as
+            // on reaching the plan's feed limit.
+            await announceImport()
+            throw error
+        }
+        await announceImport()
         return count == 1
             ? "Successfully imported 1 feed from OPML file"
             : "Successfully imported \(count) feeds from OPML file"
+    }
+
+    @MainActor
+    private func announceImport() {
+        NotificationCenter.default.post(name: Self.didImport, object: nil)
     }
 
     static let exportFilename = "goread2-subscriptions.opml"

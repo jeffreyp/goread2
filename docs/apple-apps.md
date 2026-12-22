@@ -15,6 +15,7 @@ This guide covers local development and testing on a physical device. Release di
 - [Platform Differences](#platform-differences)
 - [Data Loading](#data-loading)
 - [iPhone Tabs](#iphone-tabs)
+- [Feed List](#feed-list)
 - [Article List](#article-list)
 - [Article Reader Actions](#article-reader-actions)
 - [Account Data and Deletion](#account-data-and-deletion)
@@ -130,11 +131,19 @@ Marking an article read or unread adjusts the feed list's unread badge locally r
 | Tab | Shows |
 |-----|-------|
 | Today | The All Articles stream, which on iPad and Mac is a sidebar row. It is not limited to articles published today |
-| Feeds | The subscriptions, each opening its own article list, plus Add Feed and Settings |
+| Feeds | The subscriptions, each opening its own article list, plus Add Feed, Import OPML, and Settings |
 
-An account without feeds starts on Feeds, and adding the first feed switches to Today. Adding or removing a feed reloads Today.
+An account without feeds starts on Feeds, and adding the first one with Add Feed switches to Today. An OPML import stays on Feeds, where its result appears. Adding or removing a feed reloads Today.
 
 The same article can be loaded under both tabs. `ArticleListViewModel` broadcasts read and star changes, and Mark All Read, so every other loaded list copies them without another request.
+
+## Feed List
+
+`ios/GoRead2/Features/FeedList/FeedListView.swift` draws the subscriptions as the iPhone's Feeds tab and as the sidebar on iPad and Mac. Each row shows an icon, the title, when the feed last had new articles, and its unread count. The time comes from `last_had_new_content`, so it says when articles arrived rather than when the server last checked, and it is left out when the server has none recorded.
+
+The icon is the feed's initial on a color picked from its ID (`ios/GoRead2/Components/FeedIcon.swift`). The apps do not request favicons, which would tell each site who subscribes to it.
+
+An import from the feed list, the settings screen, or the Mac File menu posts `OPMLTransfer.didImport`, and the feed list reloads on it.
 
 ## Article List
 

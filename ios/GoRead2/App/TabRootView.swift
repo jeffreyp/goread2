@@ -35,6 +35,9 @@ struct TabRootView: View {
         }
         .task {
             feedViewModel.onSessionExpired = { authManager.sessionExpired() }
+            // Makes the first feed's articles visible without an extra tap.
+            // An OPML import stays on Feeds, which shows its result.
+            feedViewModel.onFirstFeedAdded = { tab = .today }
             await feedViewModel.loadIfNeeded()
         }
         .onChange(of: feedIDs) { feedIDsChanged(to: $0) }
@@ -101,12 +104,10 @@ struct TabRootView: View {
     }
 
     /// Reloads Today after a feed is added or removed, which changes the
-    /// articles it merges. The first feed added also brings Today forward,
-    /// so its articles are visible without an extra tap.
+    /// articles it merges.
     private func feedIDsChanged(to feedIDs: Set<Int>) {
         guard let knownFeedIDs, knownFeedIDs != feedIDs else { return }
         self.knownFeedIDs = feedIDs
-        if knownFeedIDs.isEmpty { tab = .today }
         Task { await todayViewModel.load() }
     }
 }

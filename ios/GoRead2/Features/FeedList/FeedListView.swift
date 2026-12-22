@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The app's primary navigation screen: the user's subscribed feeds with
 /// unread counts, plus add, delete, and manual refresh. On iPhone the rows
@@ -21,6 +22,10 @@ struct FeedListView: View {
 
     @State private var showingAddFeed = false
     @State private var showingSettings = false
+    #if os(iOS)
+    /// The import buttons. Macs import from the File menu instead.
+    @StateObject private var opml = OPMLActionModel()
+    #endif
 
     var body: some View {
         Group {
@@ -51,6 +56,13 @@ struct FeedListView: View {
             }
             #endif
         }
+        #if os(iOS)
+        .background(opmlImporter)
+        .onChange(of: opml.alert?.id) { _ in
+            guard let message = opml.alert?.message else { return }
+            UIAccessibility.post(notification: .announcement, argument: message)
+        }
+        #endif
         .settingsSheet(isPresented: $showingSettings)
         .sheet(isPresented: $showingAddFeed) {
             AddFeedView { url in
@@ -64,6 +76,9 @@ struct FeedListView: View {
         }
         .task {
             viewModel.onSessionExpired = { authManager.sessionExpired() }
+            #if os(iOS)
+            opml.onSessionExpired = { authManager.sessionExpired() }
+            #endif
             // .task re-fires when a pushed article list pops; only the first
             // appearance should load. The roots keep the unread counts
             // current after that.
@@ -103,20 +118,11 @@ struct FeedListView: View {
             }
         }
 
-        Section("Subscriptions") {
+        Section(sidebarSelection == nil ? feedCount : "Subscriptions") {
             ForEach(viewModel.feeds) { feed in
                 row(for: .feed(feed)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(feed.title)
-                            .lineLimit(1)
-                        if !feed.description.isEmpty {
-                            Text(feed.description)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .badge(viewModel.unreadCount(for: feed))
+                    FeedRow(feed: feed)
+                        .badge(viewModel.unreadCount(for: feed))
                 }
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) {
@@ -128,7 +134,51 @@ struct FeedListView: View {
                 }
             }
         }
+
+        #if os(iOS)
+        if sidebarSelection == nil {
+            Section {
+                importButton
+            } footer: {
+                importResult
+            }
+        }
+        #endif
     }
+
+    private var feedCount: String {
+        viewModel.feeds.count == 1 ? "1 feed" : "\(viewModel.feeds.count) feeds"
+    }
+
+    #if os(iOS)
+    private var importButton: some View {
+        Button("Import OPML…") { opml.beginImport() }
+            .disabled(viewModel.isOffline || opml.isBusy)
+    }
+
+    /// The last import's outcome, below the button. An alert would be lost
+    /// when the import finishes while the file picker is still closing.
+    @ViewBuilder
+    private var importResult: some View {
+        if let result = opml.alert {
+            Text(result.message)
+        }
+    }
+
+    /// Carries the import's file picker, apart from the view's own sheets.
+    private var opmlImporter: some View {
+        Color.clear
+            .fileImporter(isPresented: $opml.isImporting,
+                          allowedContentTypes: UTType.opmlImportTypes) { result in
+                switch result {
+                case .success(let url):
+                    Task { await opml.importFile(at: url) }
+                case .failure(let error):
+                    opml.report(error)
+                }
+            }
+    }
+    #endif
 
     @ViewBuilder
     private func row<Content: View>(for selection: FeedSelection,
@@ -165,6 +215,15 @@ struct FeedListView: View {
                     showingAddFeed = true
                 }
                 .buttonStyle(.borderedProminent)
+                #if os(iOS)
+                importButton
+                    .padding(.top, 8)
+                importResult
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                #endif
             }
         }
     }
@@ -174,6 +233,36 @@ struct FeedListView: View {
             get: { viewModel.errorMessage != nil },
             set: { if !$0 { viewModel.errorMessage = nil } }
         )
+    }
+}
+
+/// One feed in the list: its icon, title, and when it last had new
+/// articles. The unread count is the row's badge.
+private struct FeedRow: View {
+    let feed: Feed
+
+    #if os(macOS)
+    private let titleFont = Font.body
+    #else
+    private let titleFont = Font.subheadline.weight(.semibold)
+    #endif
+
+    var body: some View {
+        HStack(spacing: 12) {
+            FeedIcon(feed: feed)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(feed.title)
+                    .font(titleFont)
+                    .lineLimit(1)
+                if let lastUpdated = feed.lastUpdated {
+                    Text("Updated \(lastUpdated.relativeAge())")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 

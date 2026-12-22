@@ -39,11 +39,14 @@ final class FeedListViewModel: ObservableObject {
     /// Called when the API reports 401: the session is gone server-side and
     /// the app should return to the login screen.
     var onSessionExpired: () -> Void = {}
+    /// Called after `addFeed` gives an account its first subscription.
+    var onFirstFeedAdded: () -> Void = {}
 
     private let client: NetworkClient
     private let launchCache: LaunchCache
     private let connectivity: ConnectivityMonitor
     private var connectivityObserver: AnyCancellable?
+    private var importObserver: AnyCancellable?
     /// True while `loadIfNeeded` is running.
     private var isLoadingFirst = false
     /// Off while the initializer fills in the cached data, which needs no
@@ -69,6 +72,10 @@ final class FeedListViewModel: ObservableObject {
             .dropFirst()
             .sink { [weak self] isOffline in
                 self?.connectivityChanged(isOffline: isOffline)
+            }
+        importObserver = NotificationCenter.default.publisher(for: OPMLTransfer.didImport)
+            .sink { [weak self] _ in
+                Task { await self?.load() }
             }
     }
 
@@ -176,6 +183,7 @@ final class FeedListViewModel: ObservableObject {
     /// match the server. Throws so the add-feed sheet can show the error
     /// inline; session expiry is still routed to `onSessionExpired`.
     func addFeed(url: String) async throws {
+        let isFirst = hasLoaded && !loadFailed && feeds.isEmpty
         do {
             _ = try await client.addFeed(url: url)
         } catch {
@@ -185,6 +193,7 @@ final class FeedListViewModel: ObservableObject {
             throw error
         }
         await load()
+        if isFirst, !feeds.isEmpty { onFirstFeedAdded() }
     }
 
     func delete(_ feed: Feed) async {

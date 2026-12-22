@@ -225,7 +225,6 @@ struct SplitRootView: View {
             .focusedSceneValue(\.readerActions, readerActions)
             .task {
                 opml.onSessionExpired = { authManager.sessionExpired() }
-                opml.onImported = { await feedViewModel.refresh() }
             }
     }
 
