@@ -115,7 +115,9 @@ jobs:
           ./scripts/post-promote-health-watch.sh goread-467200
 
       - name: Auto-rollback on failed smoke check or health watch
-        if: steps.smoke_check.outcome == 'failure' || steps.health_watch.outcome == 'failure'
+        # failure() is required: without a status function GitHub adds success(),
+        # which skips this step whenever an earlier one has failed.
+        if: failure() && (steps.smoke_check.outcome == 'failure' || steps.health_watch.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
