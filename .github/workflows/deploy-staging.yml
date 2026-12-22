@@ -97,9 +97,26 @@ jobs:
       - name: Deploy cron.yaml / index.yaml
         run: gcloud app deploy cron.yaml index.yaml --project=goread-467200 --quiet
 
-      - name: Delete stale staging versions (keep this one + one prior rollback candidate)
+      - name: Look up the recorded rollback target
+        id: rollback_target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Recorded explicitly by deploy-prod.yml / rollback.yml on the deploy-state
+          # branch (gr-3n4v): whichever version was live immediately before the last
+          # promotion or rollback. Deriving this by createTime instead (newest
+          # non-serving version other than the one just deployed) was the bug here --
+          # any staging build made since that version was demoted is newer, so it would
+          # get swept out of that slot and deleted, destroying rollback.yml's target.
+          # Empty on a brand new repo (branch not pushed yet) or before any promotion.
+          VERSION=$(gh api "repos/${GITHUB_REPOSITORY}/contents/rollback-target.txt?ref=deploy-state" \
+            --jq '.content' 2>/dev/null | base64 -d 2>/dev/null | tr -d '[:space:]' || true)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Delete stale staging versions (keep this one + the recorded rollback target)
         env:
           KEEP_VERSION: ${{ steps.version.outputs.name }}
+          ROLLBACK_TARGET: ${{ steps.rollback_target.outputs.version }}
         run: |
           # The "staging-*" filter requires a literal "staging-" prefix, so the fixed
           # "staging" version (no trailing dash) never matches and is never swept here.
@@ -110,14 +127,13 @@ jobs:
           # can be the version currently serving 100% of production traffic. Without
           # this guard, the very next push to main would delete live production here.
           #
-          # Among the remaining non-serving versions, keep KEEP_VERSION plus the single
-          # most-recently-created other one. That second slot is normally the production
-          # version that was just demoted by the last promotion, so rollback.yml still
-          # has a version to target for at least one more staging deploy cycle (gr-7pjj).
+          # Keep KEEP_VERSION plus ROLLBACK_TARGET (if recorded and still present here)
+          # so rollback.yml always has an explicit target, regardless of how many
+          # staging builds have happened since the last promotion or rollback.
           CANDIDATES=$(gcloud app versions list --service=default --project=goread-467200 \
             --filter="version.id:staging-* AND traffic_split=0" \
             --sort-by="~version.createTime" --format="value(version.id)")
-          STALE=$(echo "$CANDIDATES" | grep -v "^${KEEP_VERSION}$" | tail -n +2 || true)
+          STALE=$(echo "$CANDIDATES" | grep -v -e "^${KEEP_VERSION}$" ${ROLLBACK_TARGET:+-e "^${ROLLBACK_TARGET}$"} || true)
           if [ -n "$STALE" ]; then
             echo "Deleting stale staging versions: $STALE"
             # shellcheck disable=SC2086

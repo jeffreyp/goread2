@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write   # required to record the rollback target on the deploy-state branch
   id-token: write
 
 jobs:
@@ -56,6 +56,30 @@ jobs:
             --service=default \
             --quiet \
             -- "$TARGET_VERSION"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          ref: deploy-state
+          path: deploy-state
+
+      - name: Record previous version as the staging rollback target
+        # Whatever was live before this rollback (often the version just
+        # promoted, if this is an auto-rollback) becomes the version worth
+        # protecting now, so deploy-staging.yml's cleanup (gr-3n4v) keeps it
+        # instead of deleting it out from under a later re-promotion or
+        # rollback-forward. See deploy-prod.yml's matching step for why this
+        # lives on a separate deploy-state branch rather than main.
+        if: steps.previous.outputs.version != ''
+        env:
+          PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
+        run: |
+          cd deploy-state
+          echo -n "$PREVIOUS_VERSION" > rollback-target.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rollback-target.txt
+          git commit -m "Record rollback target: $PREVIOUS_VERSION" --allow-empty
+          git push origin deploy-state
 
       - name: Delete stale production versions (keep current + previous only)
         env:

@@ -13,6 +13,7 @@ Guide for deploying GoRead2 to Google App Engine, the only supported production 
 - [Post-Deploy Smoke Check](#post-deploy-smoke-check-scriptssmoke-checksh)
 - [Auto-Rollback](#auto-rollback-post-promote-safety-net)
 - [Rollback](#rollback-githubworkflowsrollbackyml)
+- [The `deploy-state` branch](#the-deploy-state-branch)
 - [Apple Release Pipelines](#apple-release-pipelines)
 - [Google App Engine Configuration](#google-app-engine-configuration)
 - [Async Task Processing (Cloud Tasks)](#async-task-processing-cloud-tasks)
@@ -130,7 +131,7 @@ Every push to `main` that passes the `Tests` workflow automatically deploys to A
 - **Job summary**: prints the version name and the full staging URL (`https://<version>-dot-goread-467200.uc.r.appspot.com`) so a reviewer knows where to click through and test.
 - All actions are pinned to a commit SHA, not a floating tag such as `@v4`; see the workflow file's inline `# vX` comments for the corresponding version.
 - `BUILD_VERSION` is injected into `app.yaml` at deploy time (via `sed`, immediately before the deploy step), since App Engine standard has no `--set-env-vars` deploy flag and the file has no other templating mechanism. Its value is just the short SHA (e.g. `a1b2c3d`), not the `staging-<sha>` version name: `main.go` surfaces `BUILD_VERSION` on the app's help screen, and since a promotion keeps the `staging-<sha>` version name permanently (see [Production Deploys](#production-deploys-githubworkflowsdeploy-prodyml) below), using that name here would make a production build's help screen read "staging-...".
-- **Cleanup**: after deploying, stale `staging-*` versions are deleted, keeping the one just deployed plus the single most-recently-created other one; otherwise `staging-*` versions would accumulate one per push indefinitely. This is scoped to versions with `traffic_split=0`, since an older `staging-<sha>` can be the version currently serving all production traffic: `deploy-prod.yml` (below) promotes by migrating traffic directly onto a `staging-<sha>` version rather than redeploying under a new name. The extra kept slot is normally the version just demoted by the last promotion, so `rollback.yml` still has a target for one more staging-deploy cycle after a promotion.
+- **Cleanup**: after deploying, stale `staging-*` versions are deleted, keeping the one just deployed plus whichever version is currently recorded as the rollback target on the [`deploy-state` branch](#the-deploy-state-branch) (if any); otherwise `staging-*` versions would accumulate one per push indefinitely. This is scoped to versions with `traffic_split=0`, since an older `staging-<sha>` can be the version currently serving all production traffic: `deploy-prod.yml` (below) promotes by migrating traffic directly onto a `staging-<sha>` version rather than redeploying under a new name. (Earlier, this kept whichever non-serving version had the second-most-recent `createTime` instead of an explicit recorded target, on the assumption that it was always the version just demoted by the last promotion. That broke as soon as any staging build happened after the promotion, since being newer, it would occupy that slot and the actual rollback target would be deleted instead.)
 - **Smoke check**: immediately after both versions deploy, `scripts/smoke-check.sh` (see below) runs against the `staging-<sha>` URL and fails the job if it doesn't pass, catching a broken deploy before a human ever clicks through it.
 - **Concurrency**: `concurrency: { group: deploy-staging, cancel-in-progress: false }` serializes runs. Back-to-back commits to `main` each spawn their own `Tests` run and therefore their own `deploy-staging` run, with no guarantee the older commit's run finishes first; without this guard, an older commit's run finishing after a newer commit's run could delete the newer commit's just-deployed version in the cleanup step above, silently reverting staging. `cancel-in-progress` is `false` rather than `true` because killing a `gcloud app deploy` mid-flight can leave a version half-created, which is worse than a queued run waiting its turn.
 
@@ -163,7 +164,7 @@ gh workflow run deploy-prod.yml --repo jeffreyp/goread2 -f version=staging-a1b2c
 
 **Jobs**:
 1. `resolve-version`: figures out which version to promote (default or explicit input) and validates its format. Runs before the approval gate so the reviewer's job summary can show the concrete version, not a placeholder.
-2. `deploy-prod`: declares `environment: production`, pausing for human approval (see the Production Approval Gate section above). After approval: captures whichever version currently holds `traffic_split=1.0` (for the cleanup job and for the record), then runs `gcloud app versions migrate` to shift 100% of traffic to the resolved version.
+2. `deploy-prod`: declares `environment: production`, pausing for human approval (see the Production Approval Gate section above). After approval: captures whichever version currently holds `traffic_split=1.0` (for the cleanup job and for the record), then runs `gcloud app versions migrate` to shift 100% of traffic to the resolved version, then records that captured version as the rollback target on the [`deploy-state` branch](#the-deploy-state-branch).
 3. `cleanup`: deletes stale `prod-*` versions, keeping only the new current one and the captured previous one. Promoted `staging-<sha>` versions are pruned by `deploy-staging.yml`'s own cleanup instead (see above), since a promotion keeps its `staging-<sha>` name rather than being renamed to `prod-*`.
 
 **Critical detail**: this uses `gcloud app versions migrate`, not a redeploy. The exact binary a reviewer clicked through on staging is what serves production: no rebuild step, no chance of drift between what was tested and what ships.
@@ -211,7 +212,7 @@ This is a safety net, not a replacement for watching the deploy: the health watc
 
 One-click rollback: shifts 100% of production traffic to a previously-deployed version instantly, without needing local `gcloud` credentials.
 
-**Finding available version names:**
+**Finding available version names:** the `rollback-target.txt` file on the [`deploy-state` branch](#the-deploy-state-branch) names the version that `deploy-prod.yml` or a prior `rollback.yml` run most recently demoted, which is normally the one to roll back to. To see it, or to double check against the live App Engine state:
 ```bash
 gcloud app versions list --service=default --project=goread-467200 \
   --format="table(version.id,traffic_split,version.createTime)" \
@@ -227,7 +228,17 @@ Or via the GitHub Actions UI: Actions → Rollback → Run workflow, entering th
 
 The workflow authenticates via the same WIF setup as `deploy-staging.yml`, runs `gcloud app versions migrate VERSION --service=default`, and prints a confirmation with the version name to the job summary. This is instant (no rebuild) since it's re-pointing traffic at an already-deployed artifact.
 
-Before migrating, it captures whichever version currently holds `traffic_split=1.0` (for the job summary). Its cleanup step, like `deploy-prod.yml`'s, targets stale `prod-*` versions; promoted `staging-<sha>` versions are pruned by `deploy-staging.yml`'s own cleanup instead (see the naming discussion under Production Deploys above).
+Before migrating, it captures whichever version currently holds `traffic_split=1.0`, both for the job summary and to record as the new rollback target afterward (see below). Its cleanup step, like `deploy-prod.yml`'s, targets stale `prod-*` versions; promoted `staging-<sha>` versions are pruned by `deploy-staging.yml`'s own cleanup instead (see the naming discussion under Production Deploys above).
+
+## The `deploy-state` branch
+
+A small piece of CI state lives outside of `main`: an orphan git branch named `deploy-state`, holding a single file, `rollback-target.txt`, whose entire contents are an App Engine version ID (or empty, before any promotion has happened).
+
+`deploy-prod.yml` and `rollback.yml` both end by overwriting that file with whichever version they just migrated traffic *away from*, then committing and pushing the change; each needs `permissions: contents: write` for that one step. `deploy-staging.yml` only reads it, via `gh api repos/.../contents/rollback-target.txt?ref=deploy-state` (needs no extra permissions beyond its existing `contents: read`), to know which non-serving `staging-<sha>` version its cleanup step must not delete (see the Cleanup bullet under [Automated Staging Deploys](#automated-staging-deploys-githubworkflowsdeploy-stagingyml) above).
+
+This lives on its own branch rather than as a file on `main` because `main` isn't a quiet place to park state: `test.yml` triggers on every push to `main`, which in turn triggers `deploy-staging.yml`, so a commit there for pure bookkeeping would kick off a pointless extra staging deploy.
+
+`deploy-prod.yml` and `rollback.yml` share the `production-deploy` concurrency group (see below), so they can never race each other writing this file. `deploy-staging.yml` runs in a separate concurrency group and can read it mid-write by either of those; the write is a single fast-forward commit, and the result is self-correcting at the next promotion or rollback, so this hasn't seemed worth synchronizing further.
 
 ## Apple Release Pipelines
 

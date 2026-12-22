@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production   # pauses here for human approval
     permissions:
-      contents: read
+      contents: write   # required to record the rollback target on the deploy-state branch
       id-token: write
       actions: write   # required to dispatch rollback.yml on auto-rollback
     outputs:
@@ -100,6 +100,35 @@ jobs:
             -- "$TARGET_VERSION"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+
+      - name: Check out deploy-state branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          ref: deploy-state
+          path: deploy-state
+
+      - name: Record previous version as the staging rollback target
+        # deploy-staging.yml's cleanup step (gr-3n4v) can no longer tell which
+        # non-serving staging-<sha> version is the one this promotion just
+        # demoted, versus an ordinary staging build that was simply never
+        # promoted: both look identical (traffic_split=0) once other staging
+        # deploys happen in between. Recording the demoted version here, on a
+        # dedicated branch untouched by the Tests/deploy-staging triggers (a
+        # commit on main would itself kick off another staging deploy), lets
+        # that cleanup step keep it explicitly instead of guessing by
+        # createTime. Skipped on a first-ever promotion, when nothing was
+        # previously live.
+        if: steps.previous.outputs.version != ''
+        env:
+          PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
+        run: |
+          cd deploy-state
+          echo -n "$PREVIOUS_VERSION" > rollback-target.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rollback-target.txt
+          git commit -m "Record rollback target: $PREVIOUS_VERSION" --allow-empty
+          git push origin deploy-state
 
       - name: Smoke check production after promotion
         id: smoke_check
