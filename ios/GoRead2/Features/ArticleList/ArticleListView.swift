@@ -31,6 +31,10 @@ struct ArticleListView: View {
     var markAllReadAction: (() async -> Void)?
 
     @State private var showMarkAllReadConfirmation = false
+    /// Where the visible part of the list starts, in global coordinates.
+    @State private var listTop: CGFloat = 0
+    @AppStorage(PreferenceKey.accent) private var accent = AccentChoice.blue
+    @AppStorage(PreferenceKey.marksReadOnScroll) private var marksReadOnScroll = false
 
     var body: some View {
         Group {
@@ -113,6 +117,14 @@ struct ArticleListView: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
         .background(.bar)
+        .background {
+            GeometryReader { proxy in
+                let bottom = proxy.frame(in: .global).maxY
+                Color.clear
+                    .onAppear { listTop = bottom }
+                    .onChange(of: bottom) { listTop = $0 }
+            }
+        }
     }
 
     private var unreadOnlyBinding: Binding<Bool> {
@@ -164,6 +176,13 @@ struct ArticleListView: View {
     private var articleRows: some View {
         ForEach(viewModel.articles) { article in
             row(for: article)
+                .background {
+                    if marksReadOnScroll {
+                        ScrolledPastReporter(listTop: listTop) {
+                            viewModel.markReadThrough(article.id)
+                        }
+                    }
+                }
                 .swipeActions(edge: .leading) {
                     Button {
                         Task { await viewModel.toggleStar(article) }
@@ -181,7 +200,7 @@ struct ArticleListView: View {
                         Label(article.isRead ? "Mark Unread" : "Mark Read",
                               systemImage: article.isRead ? "circle.fill" : "checkmark.circle")
                     }
-                    .tint(.accentColor)
+                    .tint(accent.color)
                     .disabled(viewModel.isOffline)
                 }
         }
@@ -204,7 +223,7 @@ struct ArticleListView: View {
         if let selectedArticleID {
             ArticleRow(article: article)
                 .tag(article.id)
-                .selectedRowTint(selectedArticleID.wrappedValue == article.id)
+                .selectedRowTint(accent.color, isSelected: selectedArticleID.wrappedValue == article.id)
         } else {
             NavigationLink(value: article) {
                 ArticleRow(article: article)
@@ -300,10 +319,29 @@ struct ArticleListScreen: View {
     }
 }
 
+/// Calls `action` when the row it sits behind scrolls off the top of the
+/// list, under the filter bar.
+private struct ScrolledPastReporter: View {
+    let listTop: CGFloat
+    let action: () -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onChange(of: proxy.frame(in: .global).maxY < listTop) { isPast in
+                    if isPast { action() }
+                }
+        }
+    }
+}
+
 /// One article in the list: an unread dot beside the feed name and
 /// publication date, the title, and the first lines of the description.
 private struct ArticleRow: View {
     let article: Article
+
+    @AppStorage(PreferenceKey.accent) private var accent = AccentChoice.blue
+    @AppStorage(PreferenceKey.density) private var density = ListDensity.comfortable
 
     /// Grows with the text it sits beside.
     @ScaledMetric(relativeTo: .caption) private var dotSize: CGFloat = 8
@@ -320,11 +358,11 @@ private struct ArticleRow: View {
     #endif
 
     var body: some View {
-        let preview = article.description.plainTextPreview()
+        let preview = density == .compact ? "" : article.description.plainTextPreview()
 
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Circle()
-                .fill(Color.accentColor)
+                .fill(accent.color)
                 .frame(width: dotSize, height: dotSize)
                 .opacity(article.isRead ? 0 : 1)
                 .accessibilityLabel("Unread")
@@ -364,7 +402,7 @@ private struct ArticleRow: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, density == .compact ? 0 : 4)
         .accessibilityElement(children: .combine)
     }
 }

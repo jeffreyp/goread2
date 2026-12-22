@@ -8,7 +8,7 @@ struct ReaderTextSize: RawRepresentable, Equatable {
     static let storageKey = "readerTextSize"
     static let standard = ReaderTextSize(percent: 100)
 
-    private static let steps = [80, 90, 100, 115, 130, 150, 175, 200]
+    static let steps = [80, 90, 100, 115, 130, 150, 175, 200]
 
     /// A percentage of the system's body size.
     let rawValue: Int

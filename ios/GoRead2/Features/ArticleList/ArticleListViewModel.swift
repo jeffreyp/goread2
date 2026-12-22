@@ -103,6 +103,8 @@ final class ArticleListViewModel: ObservableObject {
     private var loadMoreTask: Task<Bool, Never>?
     /// The end-of-list page's background search, while it runs.
     private var searchTask: Task<Void, Never>?
+    /// Articles the user marked unread, which scrolling past leaves alone.
+    private var keptUnread: Set<Int> = []
     /// Full-content fetches currently in flight, keyed by article ID.
     private var contentFetches: Set<Int> = []
     /// Articles in `contentUnavailable` only because the fetch found no
@@ -144,6 +146,7 @@ final class ArticleListViewModel: ObservableObject {
         case let .article(id, isRead, isStarred):
             guard let index = articles.firstIndex(where: { $0.id == id }),
                   articles[index].isRead != isRead || articles[index].isStarred != isStarred else { return }
+            if articles[index].isRead, !isRead { keptUnread.insert(id) }
             articles[index].isRead = isRead
             articles[index].isStarred = isStarred
         case .allRead:
@@ -485,6 +488,7 @@ final class ArticleListViewModel: ObservableObject {
         guard !isOffline,
               article.isRead != isRead,
               let index = articles.firstIndex(where: { $0.id == article.id }) else { return }
+        if isRead { keptUnread.remove(article.id) } else { keptUnread.insert(article.id) }
         articles[index].isRead = isRead
         broadcastArticle(at: index)
         reportUnreadChange(for: article, isRead: isRead)
@@ -500,6 +504,21 @@ final class ArticleListViewModel: ObservableObject {
             }
             reportUnreadChange(for: article, isRead: !isRead)
             handle(error)
+        }
+    }
+
+    /// Marks the article with `id` read, along with any above it that a fast
+    /// scroll skipped. Articles the user marked unread stay that way.
+    func markReadThrough(_ id: Int) {
+        guard !isOffline, let index = articles.firstIndex(where: { $0.id == id }) else { return }
+        let passed = articles[...index].filter { !$0.isRead && !keptUnread.contains($0.id) }.map(\.id)
+        guard !passed.isEmpty else { return }
+        Task {
+            for id in passed {
+                // Another scroll event may have marked it meanwhile.
+                guard let article = articles.first(where: { $0.id == id }), !article.isRead else { continue }
+                await markRead(article)
+            }
         }
     }
 

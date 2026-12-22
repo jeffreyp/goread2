@@ -14,8 +14,10 @@ struct ArticleWebView: PlatformViewRepresentable {
     /// arrive; renders shimmer lines in place of the body rather than the
     /// truncated description.
     var showsContentPlaceholder = false
-    /// Multiplies the page's text size.
-    var textScale = 1.0
+    /// When false, the page is not allowed to request images at all.
+    var showsImages = true
+    /// CSS custom properties for the reader's text size and link colors.
+    var style = ""
     let onLinkTap: (URL) -> Void
     var onSwipe: ((Int) -> Void)?
 
@@ -26,6 +28,7 @@ struct ArticleWebView: PlatformViewRepresentable {
         let articleID: Int
         let hasContent: Bool
         let showsPlaceholder: Bool
+        let showsImages: Bool
     }
 
     private func makeWebView(context: Context) -> WKWebView {
@@ -68,14 +71,15 @@ struct ArticleWebView: PlatformViewRepresentable {
     private func updateWebView(_ webView: WKWebView, context: Context) {
         context.coordinator.onLinkTap = onLinkTap
         context.coordinator.onSwipe = onSwipe
-        if context.coordinator.textScale != textScale {
+        if context.coordinator.style != style {
             // Applied in place: a reload would lose the scroll position.
-            context.coordinator.textScale = textScale
-            context.coordinator.applyTextScale(to: webView)
+            context.coordinator.style = style
+            context.coordinator.applyStyle(to: webView)
         }
         let state = PageState(articleID: article.id,
                               hasContent: !article.content.isEmpty,
-                              showsPlaceholder: showsContentPlaceholder)
+                              showsPlaceholder: showsContentPlaceholder,
+                              showsImages: showsImages)
         guard context.coordinator.loadedPage != state else { return }
         let isSameArticle = context.coordinator.loadedPage?.articleID == article.id
         context.coordinator.loadedPage = state
@@ -84,7 +88,8 @@ struct ArticleWebView: PlatformViewRepresentable {
         context.coordinator.pageNavigation = webView.loadHTMLString(
             Self.page(for: article,
                       showsContentPlaceholder: showsContentPlaceholder,
-                      textScale: textScale),
+                      showsImages: showsImages,
+                      style: style),
             baseURL: URL(string: article.url))
         #if os(iOS)
         if !isSameArticle {
@@ -119,7 +124,7 @@ struct ArticleWebView: PlatformViewRepresentable {
         var onLinkTap: (URL) -> Void
         var onSwipe: ((Int) -> Void)?
         var loadedPage: PageState?
-        var textScale = 1.0
+        var style = ""
         /// The navigation started by the latest `loadHTMLString`, held until
         /// it finishes or fails. While it is set, main-frame navigations are
         /// treated as that load; afterwards none are allowed.
@@ -129,11 +134,10 @@ struct ArticleWebView: PlatformViewRepresentable {
             self.onLinkTap = onLinkTap
         }
 
-        /// Sets the stylesheet's --text-scale. The app may run script in the
-        /// page even though the page's own is disabled.
-        func applyTextScale(to webView: WKWebView) {
-            webView.evaluateJavaScript(
-                "document.documentElement.style.setProperty('--text-scale', '\(textScale)')")
+        /// Replaces the page's custom properties. The app may run script in
+        /// the page even though the page's own is disabled.
+        func applyStyle(to webView: WKWebView) {
+            webView.evaluateJavaScript("document.documentElement.style.cssText = '\(style)'")
         }
 
         func webView(_ webView: WKWebView,
@@ -161,7 +165,7 @@ struct ArticleWebView: PlatformViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             // Covers a change made while the page was loading.
-            applyTextScale(to: webView)
+            applyStyle(to: webView)
             endPageNavigation(navigation)
         }
 
@@ -203,7 +207,8 @@ struct ArticleWebView: PlatformViewRepresentable {
     /// loading, shimmer lines stand in for the body, matching the web app's
     /// article skeleton.
     static func page(for article: Article, showsContentPlaceholder: Bool = false,
-                     textScale: Double = 1) -> String {
+                     showsImages: Bool = true,
+                     style: String = "") -> String {
         var meta = [String]()
         if let feedTitle = article.feedTitle, !feedTitle.isEmpty {
             meta.append(escape(feedTitle))
@@ -224,10 +229,11 @@ struct ArticleWebView: PlatformViewRepresentable {
 
         return """
         <!DOCTYPE html>
-        <html style="--text-scale: \(textScale)">
+        <html style="\(style)">
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        \(showsImages ? "" : noImagesHead)
         <style>\(stylesheet)</style>
         </head>
         <body>
@@ -240,6 +246,13 @@ struct ArticleWebView: PlatformViewRepresentable {
         </html>
         """
     }
+
+    /// The policy stops the requests, so nothing is downloaded and no
+    /// tracking pixel is reached; the style removes the empty boxes.
+    private static let noImagesHead = """
+    <meta http-equiv="Content-Security-Policy" content="img-src 'none'">
+    <style>img, picture { display: none !important; }</style>
+    """
 
     /// Mirrors the web app's .article-content rules (styles.css), with the
     /// system font standing in for Inter and a prefers-color-scheme block for
@@ -277,7 +290,7 @@ struct ArticleWebView: PlatformViewRepresentable {
     .content p { margin: 0 0 16px; }
     img, video, iframe { max-width: 100%; height: auto; }
     img { margin: 16px 0; }
-    a { color: #1a73e8; text-decoration: none; }
+    a { color: var(--link-light, #1a73e8); text-decoration: none; }
     ul, ol { margin: 16px 0; padding-left: 32px; }
     li { margin-bottom: 8px; }
     blockquote {
@@ -310,7 +323,7 @@ struct ArticleWebView: PlatformViewRepresentable {
         body { color: #e8eaed; }
         h1.title { color: #f1f3f4; }
         .meta { color: #9aa0a6; border-color: #3c4043; }
-        a { color: #8ab4f8; }
+        a { color: var(--link-dark, #8ab4f8); }
         blockquote { border-color: #3c4043; color: #9aa0a6; }
         .skeleton-line {
             background: linear-gradient(90deg, #3c4043 25%, #494d51 50%, #3c4043 75%);

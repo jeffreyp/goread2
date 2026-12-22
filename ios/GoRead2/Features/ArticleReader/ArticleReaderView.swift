@@ -25,6 +25,8 @@ struct ArticleReaderView: View {
     @Binding var currentID: Int
     @State private var safariItem: SafariItem?
     @AppStorage(ReaderTextSize.storageKey) private var textSize = ReaderTextSize.standard
+    @AppStorage(PreferenceKey.accent) private var accent = AccentChoice.blue
+    @AppStorage(PreferenceKey.showsImages) private var showsImages = true
     @Environment(\.openURL) private var openURL
 
     private var currentIndex: Int? {
@@ -48,7 +50,8 @@ struct ArticleReaderView: View {
                 ArticleWebView(article: article,
                                showsContentPlaceholder: article.content.isEmpty
                                    && !viewModel.contentUnavailable.contains(article.id),
-                               textScale: textSize.scale,
+                               showsImages: showsImages,
+                               style: "--text-scale: \(textSize.scale); \(accent.css)",
                                onLinkTap: { url in
                     if let item = SafariItem(url) {
                         safariItem = item

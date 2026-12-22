@@ -3,7 +3,8 @@ import UniformTypeIdentifiers
 
 /// Account management screen: the signed-in user, subscription status with
 /// the Stripe customer portal, OPML import/export, the max-articles
-/// preference, the data export, account deletion, and sign-out.
+/// preference, the data export, account deletion, and sign-out. Appearance
+/// settings are a screen of their own.
 struct SettingsView: View {
     @EnvironmentObject private var authManager: AuthManager
     @Environment(\.dismiss) private var dismiss
@@ -59,7 +60,12 @@ struct SettingsView: View {
     @ViewBuilder
     private var chrome: some View {
         #if os(macOS)
-        macSettingsBody
+        TabView {
+            macSettingsBody
+                .tabItem { Label("Account", systemImage: "person.crop.circle") }
+            AppearanceSettingsView()
+                .tabItem { Label("Appearance", systemImage: "paintbrush") }
+        }
             .formStyle(.grouped)
             .frame(width: 520, height: 720)
             .background(WindowReader(reference: settingsWindow))
@@ -127,6 +133,15 @@ struct SettingsView: View {
             if let subscription = viewModel.subscription {
                 subscriptionSection(subscription)
             }
+            #if os(iOS)
+            Section {
+                NavigationLink {
+                    AppearanceSettingsView()
+                } label: {
+                    Label("Appearance", systemImage: "paintbrush")
+                }
+            }
+            #endif
             preferencesSection
             opmlSection
             dataSection

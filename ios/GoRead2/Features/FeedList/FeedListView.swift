@@ -241,6 +241,8 @@ struct FeedListView: View {
 private struct FeedRow: View {
     let feed: Feed
 
+    @AppStorage(PreferenceKey.density) private var density = ListDensity.comfortable
+
     #if os(macOS)
     private let titleFont = Font.body
     #else
@@ -254,7 +256,7 @@ private struct FeedRow: View {
                 Text(feed.title)
                     .font(titleFont)
                     .lineLimit(1)
-                if let lastUpdated = feed.lastUpdated {
+                if density == .comfortable, let lastUpdated = feed.lastUpdated {
                     Text("Updated \(lastUpdated.relativeAge())")
                         .font(.caption)
                         .foregroundStyle(.secondary)

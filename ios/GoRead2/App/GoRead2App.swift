@@ -17,6 +17,7 @@ struct GoRead2App: App {
         Settings {
             SettingsView()
                 .environmentObject(authManager)
+                .appearancePreferences()
         }
         #endif
     }
@@ -26,6 +27,7 @@ struct GoRead2App: App {
         WindowGroup {
             ContentView()
                 .environmentObject(authManager)
+                .appearancePreferences()
                 // Floor for the three-pane layout: the sidebar and article
                 // list minimums plus room for the reader.
                 .frame(minWidth: 720, minHeight: 480)
@@ -40,6 +42,7 @@ struct GoRead2App: App {
         WindowGroup {
             ContentView()
                 .environmentObject(authManager)
+                .appearancePreferences()
         }
     }
     #endif

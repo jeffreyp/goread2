@@ -18,6 +18,7 @@ This guide covers local development and testing on a physical device. Release di
 - [Feed List](#feed-list)
 - [Article List](#article-list)
 - [Article Reader Actions](#article-reader-actions)
+- [Appearance Settings](#appearance-settings)
 - [Account Data and Deletion](#account-data-and-deletion)
 - [Menu Bar and Keyboard Shortcuts](#menu-bar-and-keyboard-shortcuts)
 - [Running on a Physical Device](#running-on-a-physical-device)
@@ -181,6 +182,19 @@ Open in Browser and links tapped inside the article content take the same path, 
 The reader's `WKWebView` treats feed content as untrusted, although the server sanitizes it. The page's own JavaScript is disabled, and the only main-frame navigations it permits are the page the reader itself loads and tapped links, which leave the reader as described above. Anything else the content attempts, such as a meta refresh or a form submission, is cancelled.
 
 On macOS the same action is also a View menu command, ⌘⏎, published through `ReaderActions` like the other article commands and greyed out under the same rule as the toolbar button.
+
+## Appearance Settings
+
+`ios/GoRead2/Features/Settings/AppearanceSettingsView.swift` is a screen in the iOS settings sheet and a tab of the Mac Settings window. Its settings are kept on the device and do not sync.
+
+| Setting | Default | Effect |
+|---------|---------|--------|
+| Theme | Auto | Follows the system, or stays light or dark |
+| Accent Color | Blue | Tints controls, unread dots, and links in articles. On Mac, Blue follows the accent color in System Settings |
+| List Density | Comfortable | Compact leaves out article previews and feed update times |
+| Article Text Size | 100% | The same setting as the reader's Text Size menu |
+| Show Article Images | On | Off stops the reader from requesting images, including tracking pixels |
+| Mark as Read on Scroll | Off | Marks articles read as they leave the top of the list, except those the user has marked unread |
 
 ## Account Data and Deletion
 

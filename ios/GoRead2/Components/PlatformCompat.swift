@@ -172,9 +172,9 @@ extension View {
     /// dim it when the window loses focus, so the override applies only on
     /// iOS, where the system highlight is gray.
     @ViewBuilder
-    func selectedRowTint(_ isSelected: Bool) -> some View {
+    func selectedRowTint(_ color: Color, isSelected: Bool) -> some View {
         #if os(iOS)
-        listRowBackground(isSelected ? Color.accentColor.opacity(0.15) : nil)
+        listRowBackground(isSelected ? color.opacity(0.15) : nil)
         #else
         self
         #endif
