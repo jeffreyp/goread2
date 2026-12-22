@@ -18,6 +18,7 @@ struct ReaderActions {
     var selectNextArticle: (() -> Void)?
     var selectPreviousArticle: (() -> Void)?
     var openArticleInBrowser: (() -> Void)?
+    var search: () -> Void
     var unreadOnly: Binding<Bool>?
     var markAllRead: (() -> Void)?
 }
@@ -74,6 +75,9 @@ struct ReaderCommands: Commands {
             Button("Open in Browser") { actions?.openArticleInBrowser?() }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(actions?.openArticleInBrowser == nil)
+            Button("Search Articles") { actions?.search() }
+                .keyboardShortcut("f")
+                .disabled(actions == nil)
             Divider()
             ReaderTextSizeButtons()
             Divider()

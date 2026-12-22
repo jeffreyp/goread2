@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 /// unread counts, plus add, delete, and manual refresh. On iPhone the rows
 /// are navigation links that push an article list, and the merged stream has
 /// its own tab; on iPad and Mac, where `sidebarSelection` is provided, the
-/// rows drive the split view's sidebar selection instead and an All Articles
-/// row opens the merged stream.
+/// rows drive the split view's sidebar selection instead, and All Articles,
+/// Starred, and Search rows stand in for the other tabs.
 ///
 /// When the server cannot be reached, cached feeds and counts stay on
 /// screen under the same banner the article lists show, giving the time
@@ -115,6 +115,12 @@ struct FeedListView: View {
             row(for: .all) {
                 Label("All Articles", systemImage: "tray.full")
                     .badge(viewModel.totalUnread)
+            }
+            row(for: .starred) {
+                Label("Starred", systemImage: "star")
+            }
+            row(for: .search) {
+                Label("Search", systemImage: "magnifyingglass")
             }
         }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// iPhone root: a tab bar with the merged article stream under Today and
-/// the subscriptions under Feeds. Each tab has its own navigation stack, so
+/// iPhone root: a tab bar with the merged article stream under Today, the
+/// subscriptions under Feeds, starred articles, and a title search. Each tab has its own navigation stack, so
 /// switching tabs keeps the user's place in both.
 ///
 /// This view loads the feed list, whichever tab is showing. After that the
@@ -12,11 +12,15 @@ struct TabRootView: View {
     private enum Tab {
         case today
         case feeds
+        case starred
+        case search
     }
 
     @EnvironmentObject private var authManager: AuthManager
     @StateObject private var feedViewModel = FeedListViewModel()
     @StateObject private var todayViewModel = ArticleListViewModel(selection: .all)
+    @StateObject private var starredViewModel = ArticleListViewModel(selection: .starred)
+    @StateObject private var searchViewModel = ArticleListViewModel(selection: .search)
     @State private var tab = Tab.today
     /// The subscriptions Today's articles were loaded for, or nil before
     /// the feed list's first load.
@@ -32,6 +36,17 @@ struct TabRootView: View {
             NavigationStack { feeds }
                 .tabItem { Label("Feeds", systemImage: "list.bullet") }
                 .tag(Tab.feeds)
+
+            NavigationStack { articleList(for: .starred, viewModel: starredViewModel) }
+                .tabItem { Label("Starred", systemImage: "star") }
+                .tag(Tab.starred)
+
+            NavigationStack {
+                articleList(for: .search, viewModel: searchViewModel)
+                    .articleSearch(searchViewModel)
+            }
+            .tabItem { Label("Search", systemImage: "magnifyingglass") }
+            .tag(Tab.search)
         }
         .task {
             feedViewModel.onSessionExpired = { authManager.sessionExpired() }
@@ -103,12 +118,14 @@ struct TabRootView: View {
         feedViewModel.hasLoaded && !feedViewModel.loadFailed && feedViewModel.feeds.isEmpty
     }
 
-    /// Reloads Today after a feed is added or removed, which changes the
-    /// articles it merges.
+    /// Reloads the lists that merge feeds after one is added or removed.
     private func feedIDsChanged(to feedIDs: Set<Int>) {
         guard let knownFeedIDs, knownFeedIDs != feedIDs else { return }
         self.knownFeedIDs = feedIDs
         Task { await todayViewModel.load() }
+        for viewModel in [starredViewModel, searchViewModel] where viewModel.hasLoaded {
+            Task { await viewModel.load() }
+        }
     }
 }
 

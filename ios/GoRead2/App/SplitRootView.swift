@@ -22,6 +22,7 @@ struct SplitRootView: View {
     @State private var feedSelection: FeedSelection?
     @State private var articleViewModel: ArticleListViewModel?
     @State private var selectedArticleID: Int?
+    @State private var isSearchFocused = false
     @Environment(\.scenePhase) private var scenePhase
 
     #if os(macOS)
@@ -49,11 +50,7 @@ struct SplitRootView: View {
                 .splitColumnWidth(min: 180, ideal: 240, max: 360)
         } content: {
             if let articleViewModel, let feedSelection {
-                ArticleListView(viewModel: articleViewModel,
-                                selection: feedSelection,
-                                selectedArticleID: $selectedArticleID,
-                                refreshAction: refreshAllPanes,
-                                markAllReadAction: markAllReadAndRefreshCounts)
+                articleList(articleViewModel, selection: feedSelection)
                     .id(feedSelection)
                     .splitColumnWidth(min: 260, ideal: 340, max: 520)
             } else {
@@ -76,6 +73,7 @@ struct SplitRootView: View {
         .onChange(of: feedSelection) { selection in
             selectedArticleID = nil
             articleViewModel = selection.map(makeArticleViewModel)
+            isSearchFocused = selection == .search
         }
         // The feed list may already hold the last session's data, which
         // onChange does not report.
@@ -90,6 +88,28 @@ struct SplitRootView: View {
             Task { await feedViewModel.refreshUnreadCounts() }
         }
         .background(shortcutButtons)
+    }
+
+    @ViewBuilder
+    private func articleList(_ viewModel: ArticleListViewModel, selection: FeedSelection) -> some View {
+        let list = ArticleListView(viewModel: viewModel,
+                                   selection: selection,
+                                   selectedArticleID: $selectedArticleID,
+                                   refreshAction: refreshAllPanes,
+                                   markAllReadAction: markAllReadAndRefreshCounts)
+        if selection == .search {
+            list.articleSearch(viewModel, isFocused: $isSearchFocused)
+        } else {
+            list
+        }
+    }
+
+    /// Opens Search with the cursor in its field, revealing the list column
+    /// if it is hidden, as it is on an iPad in portrait.
+    private func showSearch() {
+        if columnVisibility != .all { columnVisibility = .doubleColumn }
+        feedSelection = .search
+        isSearchFocused = true
     }
 
     /// Builds the article list for a sidebar selection, reporting read-state
@@ -130,6 +150,7 @@ struct SplitRootView: View {
         // The selection changing mid-refresh replaces the view model; the
         // new articles belong to the old list, so leave the reader alone.
         guard articleViewModel === self.articleViewModel,
+              articleViewModel.selection.isStream,
               let firstNew = articleViewModel.articles.first(where: {
                   !$0.isRead && !knownIDs.contains($0.id)
               }) else { return }
@@ -172,6 +193,8 @@ struct SplitRootView: View {
                 .keyboardShortcut("r", modifiers: [])
             #if os(iOS)
             // Macs have these in the View menu.
+            Button("Search Articles") { showSearch() }
+                .keyboardShortcut("f")
             ReaderTextSizeButtons()
             #endif
         }
@@ -286,8 +309,10 @@ struct SplitRootView: View {
             // selected, the same rule the reader toolbar's button follows.
             openArticleInBrowser: SafariItem(selectedArticle.flatMap { URL(string: $0.url) })
                 .map { page in { openURL(page.url) } },
-            unreadOnly: articleViewModel.map { viewModel in
-                Binding(
+            search: { showSearch() },
+            unreadOnly: articleViewModel.flatMap { viewModel in
+                guard viewModel.selection.isStream else { return nil }
+                return Binding(
                     get: { viewModel.unreadOnly },
                     set: { _ in Task { await viewModel.toggleUnreadFilter() } }
                 )

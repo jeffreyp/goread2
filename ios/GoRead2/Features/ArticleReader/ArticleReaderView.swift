@@ -185,7 +185,11 @@ struct ArticleReaderView: View {
     private var endOfListView: some View {
         VStack(spacing: 16) {
             let unread = viewModel.unreadLoadedCount
-            if unread == 0 {
+            if !viewModel.selection.isStream {
+                EmptyStateView(systemImage: "flag.checkered",
+                               title: "That's the Last Article",
+                               message: "There are no more articles in this list.")
+            } else if unread == 0 {
                 EmptyStateView(systemImage: "checkmark.circle",
                                title: "All Caught Up!",
                                message: "You've read all your articles. Great job! "

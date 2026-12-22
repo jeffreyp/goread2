@@ -146,7 +146,24 @@ final class NetworkClient {
                                    query: Self.articlesQuery(cursor: cursor, unreadOnly: unreadOnly, limit: limit)))
     }
 
-    private static func articlesQuery(cursor: String? = nil, unreadOnly: Bool, limit: Int = 50) -> [URLQueryItem] {
+    /// Starred articles across every subscribed feed, newest first.
+    func getStarredArticles(cursor: String? = nil) async throws -> PaginatedArticles {
+        try await decode(PaginatedArticles.self,
+                         from: get("/api/articles/starred", query: Self.articlesQuery(cursor: cursor)))
+    }
+
+    /// Articles whose titles contain every word of `query`. A page can be
+    /// empty and still have a cursor. Sent as a POST, which keeps search
+    /// terms out of request logs.
+    func searchArticles(query: String, cursor: String? = nil) async throws -> PaginatedArticles {
+        struct Request: Encodable { let query: String }
+        var req = request(path: "/api/articles/search", method: "POST", query: Self.articlesQuery(cursor: cursor))
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try encoder.encode(Request(query: query))
+        return try await decode(PaginatedArticles.self, from: send(req))
+    }
+
+    private static func articlesQuery(cursor: String? = nil, unreadOnly: Bool = false, limit: Int = 50) -> [URLQueryItem] {
         var query = [URLQueryItem(name: "limit", value: String(limit))]
         if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
         if unreadOnly { query.append(URLQueryItem(name: "unread_only", value: "true")) }

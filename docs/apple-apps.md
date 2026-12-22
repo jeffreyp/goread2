@@ -17,6 +17,7 @@ This guide covers local development and testing on a physical device. Release di
 - [iPhone Tabs](#iphone-tabs)
 - [Feed List](#feed-list)
 - [Article List](#article-list)
+- [Starred and Search](#starred-and-search)
 - [Article Reader Actions](#article-reader-actions)
 - [Appearance Settings](#appearance-settings)
 - [Account Data and Deletion](#account-data-and-deletion)
@@ -105,7 +106,7 @@ The API calls behind OPML import and export live in `OPMLTransfer`, shared by th
 
 At launch with a stored session, `AuthManager.bootstrap()` shows the signed-in screens immediately, without waiting for the server. In the background it validates the session with `GET /auth/me`, which also returns the CSRF token, and has `NetworkClient` prefetch the first screen's data: the feed list, the unread counts, and the unread-only first page of All Articles. The view models' first requests for those URLs take over the in-flight responses instead of sending new ones.
 
-Those screens don't wait for the prefetch either. `LaunchCache` (`ios/GoRead2/Persistence/LaunchCache.swift`) keeps the last session's copy of the same three things, and the feed list and All Articles open on it in their first frame, then swap in the server's data when it arrives. The view models write every change back, including read, star, and unread-count changes, so the next launch opens on the state the user left. Every article list the user opens, per feed and per filter, is cached the same way: its first page, without full article content. The content of each article the reader fetches is kept in its own file, up to the 500 most recently fetched, and the reader reads it from there instead of fetching it again. On iPad and Mac, the reader's automatic selection of the first unread article waits for the server's list: opening an article marks it read, and a cached article may have been read on another device since. The files live under Caches, in a folder per backend host, and are deleted whenever the session ends: on sign-out, on a 401, after account deletion, and at launch without a stored session.
+Those screens don't wait for the prefetch either. `LaunchCache` (`ios/GoRead2/Persistence/LaunchCache.swift`) keeps the last session's copy of the same three things, and the feed list and All Articles open on it in their first frame, then swap in the server's data when it arrives. The view models write every change back, including read, star, and unread-count changes, so the next launch opens on the state the user left. Every article list the user opens, per feed and per filter, and the Starred list are cached the same way: its first page, without full article content. The content of each article the reader fetches is kept in its own file, up to the 500 most recently fetched, and the reader reads it from there instead of fetching it again. On iPad and Mac, the reader's automatic selection of the first unread article waits for the server's list: opening an article marks it read, and a cached article may have been read on another device since. The files live under Caches, in a folder per backend host, and are deleted whenever the session ends: on sign-out, on a 401, after account deletion, and at launch without a stored session.
 
 A 401 from the session check or from any other request signs the user out. Any other failure of the check, such as no connection, leaves the session in place: the screens keep any cached data and report the error, and a feed list with nothing cached shows a Couldn't Load Feeds screen with a Try Again button in place of the welcome screen. A mutating request sent before the CSRF token has arrived waits for the session check inside `NetworkClient`, and starts a new check if the earlier one failed. Prefetched responses are discarded when no screen takes them within 30 seconds, when any mutating request is sent, and when the session changes.
 
@@ -133,10 +134,12 @@ Marking an article read or unread adjusts the feed list's unread badge locally r
 |-----|-------|
 | Today | The All Articles stream, which on iPad and Mac is a sidebar row. It is not limited to articles published today |
 | Feeds | The subscriptions, each opening its own article list, plus Add Feed, Import OPML, and Settings |
+| Starred | Starred articles from every subscribed feed |
+| Search | Articles found by the words in their titles |
 
-An account without feeds starts on Feeds, and adding the first one with Add Feed switches to Today. An OPML import stays on Feeds, where its result appears. Adding or removing a feed reloads Today.
+An account without feeds starts on Feeds, and adding the first one with Add Feed switches to Today. An OPML import stays on Feeds, where its result appears. Adding or removing a feed reloads the lists that merge feeds.
 
-The same article can be loaded under both tabs. `ArticleListViewModel` broadcasts read and star changes, and Mark All Read, so every other loaded list copies them without another request.
+The same article can be loaded under both tabs. `ArticleListViewModel` broadcasts read and star changes, and Mark All Read, so every other loaded list copies them without another request. An article starred elsewhere is added to the Starred list the same way.
 
 ## Feed List
 
@@ -153,6 +156,14 @@ An import from the feed list, the settings screen, or the Mac File menu posts `O
 An All/Unread control sits above the rows. It stays in place while a filter loads and when the list is empty. On Mac, the View menu's Unread Only command changes the same setting.
 
 The accent color is the `AccentColor` asset, with separate values for the Increase Contrast setting. It colors the unread dot, controls, and, on iPad, the selected row. On Mac, an accent color chosen in System Settings takes precedence over the asset.
+
+## Starred and Search
+
+Starred and Search are tabs on iPhone and sidebar rows on iPad and Mac. Both use the article list without the All/Unread control, and Mark as Read on Scroll and the automatic selection of an unread article do not apply to them.
+
+An article that loses its star stays in the Starred list until the list next appears or reloads, so an accidental unstar can be undone.
+
+Search runs on a pause in typing or on Return. It matches titles only, and its results are not cached. The server can return an empty page that has more pages after it, so the list keeps loading until it has results or reaches the last page. On iPad and Mac, ⌘F opens Search; on iOS 17 and macOS 14 or later, it also puts the cursor in the search field.
 
 ## Article Reader Actions
 
@@ -221,15 +232,16 @@ The File menu replaces the standard New Window group, which frees ⌘N for addin
 | View | Next Article | ⌘↓ |
 | View | Previous Article | ⌘↑ |
 | View | Open in Browser | ⌘⏎ |
+| View | Search Articles | ⌘F |
 | View | Make Text Bigger | ⌘+ |
 | View | Make Text Smaller | ⌘- |
 | View | Actual Size | ⌘0 |
 | View | Unread Only | ⇧⌘U |
 | View | Mark All Read | ⇧⌘K |
 
-Unread Only is a toggle and carries a checkmark while the filter is on.
+Unread Only is a toggle and carries a checkmark while the filter is on. It is disabled in Starred and Search.
 
-The single-key shortcuts the split view registers apply on iPad and Mac alike: `j` and `k` move between articles, `m` toggles read, `s` toggles the star, and `r` refreshes every pane. The text size shortcuts in the table also work on iPad.
+The single-key shortcuts the split view registers apply on iPad and Mac alike: `j` and `k` move between articles, `m` toggles read, `s` toggles the star, and `r` refreshes every pane. The search and text size shortcuts in the table also work on iPad.
 
 ## Running on a Physical Device
 

@@ -2,10 +2,10 @@ import Combine
 import Foundation
 
 /// State for the article list screen: one page-at-a-time cursor pagination
-/// over /api/feeds/:id/articles, an unread-only filter, and optimistic
-/// mark-read on opening an article.
+/// over /api/feeds/:id/articles, the starred articles, or a title search; an
+/// unread-only filter; and optimistic mark-read on opening an article.
 ///
-/// Every list starts from its last first page in `LaunchCache` when there
+/// Every list except a search starts from its last first page in `LaunchCache` when there
 /// is one, for its feed and filter, and writes the first page back on every
 /// change. Without a connection the cached page stays on screen with the
 /// time it was fetched, actions that need the server are disabled, and the
@@ -48,6 +48,10 @@ final class ArticleListViewModel: ObservableObject {
     /// The All Articles stream opens unread-only, since its common use is
     /// catching up; per-feed lists open showing everything.
     @Published private(set) var unreadOnly: Bool
+    /// What the user has typed in the search field.
+    @Published var searchText = ""
+    /// The query the list shows results for, empty before a search.
+    @Published private(set) var searchQuery = ""
     @Published var errorMessage: String?
     /// Articles whose full content could not be fetched (or is genuinely
     /// empty); the reader falls back to the description for these instead of
@@ -73,7 +77,7 @@ final class ArticleListViewModel: ObservableObject {
     /// the same article.
     private struct StateChange {
         enum Kind {
-            case article(id: Int, isRead: Bool, isStarred: Bool)
+            case article(Article)
             case allRead
         }
 
@@ -84,12 +88,13 @@ final class ArticleListViewModel: ObservableObject {
     private static let stateChanges = PassthroughSubject<StateChange, Never>()
     private var stateChangeObserver: AnyCancellable?
 
-    private let selection: FeedSelection
+    let selection: FeedSelection
     private let client: NetworkClient
     private let launchCache: LaunchCache
     private let connectivity: ConnectivityMonitor
     private var connectivityObserver: AnyCancellable?
-    private var nextCursor: String?
+    /// Where the next page starts, or nil after the last one.
+    private(set) var nextCursor: String?
     /// The number of leading `articles` that came with the first page, and
     /// the cursor that followed it: what the cache holds. Later pages are
     /// left out, so the cached cursor still continues right after them.
@@ -143,15 +148,41 @@ final class ArticleListViewModel: ObservableObject {
     private func apply(_ change: StateChange) {
         guard change.source != ObjectIdentifier(self) else { return }
         switch change.kind {
-        case let .article(id, isRead, isStarred):
-            guard let index = articles.firstIndex(where: { $0.id == id }),
-                  articles[index].isRead != isRead || articles[index].isStarred != isStarred else { return }
-            if articles[index].isRead, !isRead { keptUnread.insert(id) }
-            articles[index].isRead = isRead
-            articles[index].isStarred = isStarred
+        case let .article(changed):
+            guard let index = articles.firstIndex(where: { $0.id == changed.id }) else {
+                if case .starred = selection, changed.isStarred { insertStarred(changed) }
+                return
+            }
+            guard articles[index].isRead != changed.isRead
+                    || articles[index].isStarred != changed.isStarred else { return }
+            if articles[index].isRead, !changed.isRead { keptUnread.insert(changed.id) }
+            articles[index].isRead = changed.isRead
+            articles[index].isStarred = changed.isStarred
         case .allRead:
             setAllRead()
         }
+    }
+
+    /// Adds an article just starred in another list at its place by date. One
+    /// older than everything loaded arrives with a later page instead.
+    private func insertStarred(_ article: Article) {
+        guard hasLoaded else { return }
+        let index = articles.firstIndex {
+            ($0.publishedAt, $0.id) < (article.publishedAt, article.id)
+        }
+        guard index != nil || !hasMorePages else { return }
+        let position = index ?? articles.count
+        if position <= firstPageCount { firstPageCount += 1 }
+        articles.insert(article, at: position)
+    }
+
+    /// Drops articles from the Starred list that have lost their star. They
+    /// stay until the list next appears, so an accidental unstar can be
+    /// undone.
+    func removeUnstarred() {
+        guard case .starred = selection, articles.contains(where: { !$0.isStarred }) else { return }
+        firstPageCount = articles.prefix(firstPageCount).filter(\.isStarred).count
+        articles.removeAll { !$0.isStarred }
     }
 
     private func setAllRead() {
@@ -167,14 +198,14 @@ final class ArticleListViewModel: ObservableObject {
     }
 
     private func broadcastArticle(at index: Int) {
-        let article = articles[index]
-        broadcast(.article(id: article.id, isRead: article.isRead, isStarred: article.isStarred))
+        broadcast(.article(articles[index]))
     }
 
     /// Fills the list from the cached first page for the current filter,
     /// when there is one.
     private func restoreFromCache() {
-        guard let cached = launchCache.loadArticles(for: selection, unreadOnly: unreadOnly) else { return }
+        guard selection != .search,
+              let cached = launchCache.loadArticles(for: selection, unreadOnly: unreadOnly) else { return }
         articles = cached.articles
         nextCursor = cached.nextCursor
         firstPageCount = cached.articles.count
@@ -301,16 +332,20 @@ final class ArticleListViewModel: ObservableObject {
     }
 
     /// Loads the first page, discarding any previously loaded pages. Used
-    /// for the initial load, pull-to-refresh, and filter changes.
+    /// for the initial load, pull-to-refresh, and filter and query changes.
     func load() async {
         resetEndOfList()
+        if selection == .search, searchQuery.isEmpty {
+            hasLoaded = true
+            return
+        }
         let requestedFilter = unreadOnly
+        let requestedQuery = searchQuery
         do {
-            let page = try await client.getArticles(feedID: selection.apiFeedID,
-                                                    unreadOnly: requestedFilter)
-            // The filter changed while this was in flight; the load that
-            // change started owns the list now.
-            guard unreadOnly == requestedFilter else { return }
+            let page = try await fetchPage()
+            // The filter or query changed while this was in flight; the
+            // load that change started owns the list now.
+            guard unreadOnly == requestedFilter, searchQuery == requestedQuery else { return }
             firstPageCount = page.articles.count
             firstPageCursor = page.nextCursor
             nextCursor = page.nextCursor
@@ -332,11 +367,32 @@ final class ArticleListViewModel: ObservableObject {
                 Task { await loadContent(for: id) }
             }
         } catch {
-            guard unreadOnly == requestedFilter else { return }
+            guard unreadOnly == requestedFilter, searchQuery == requestedQuery else { return }
             loadFailed = !(error is CancellationError)
             handle(error)
         }
         hasLoaded = true
+    }
+
+    private func fetchPage(after cursor: String? = nil) async throws -> PaginatedArticles {
+        switch selection {
+        case .all, .feed:
+            return try await client.getArticles(feedID: selection.apiFeedID, cursor: cursor, unreadOnly: unreadOnly)
+        case .starred:
+            return try await client.getStarredArticles(cursor: cursor)
+        case .search:
+            return try await client.searchArticles(query: searchQuery, cursor: cursor)
+        }
+    }
+
+    /// Runs a search for `searchText`, or clears the results when it is
+    /// blank. No-op when the list already shows that search.
+    func search() async {
+        // The server accepts up to 200 characters.
+        let query = String(searchText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        guard query != searchQuery else { return }
+        searchQuery = query
+        await clearAndLoad()
     }
 
     /// `fresh` with the full content already fetched for any of its
@@ -376,13 +432,12 @@ final class ArticleListViewModel: ObservableObject {
     private func loadPage(after cursor: String) async -> Bool {
         isLoadingMore = true
         defer { isLoadingMore = false }
+        let requestedQuery = searchQuery
         do {
-            let page = try await client.getArticles(feedID: selection.apiFeedID,
-                                                    cursor: cursor,
-                                                    unreadOnly: unreadOnly)
-            // A refresh or filter change during the fetch replaced the list;
-            // this page belongs to the old one.
-            guard nextCursor == cursor else { return false }
+            let page = try await fetchPage(after: cursor)
+            // A refresh, or a new filter or query, replaced the list during
+            // the fetch; this page belongs to the old one.
+            guard nextCursor == cursor, searchQuery == requestedQuery else { return false }
             // New articles arriving between page fetches can shift the
             // windows; drop any rows the list already has.
             let loadedIDs = Set(articles.map(\.id))
@@ -397,6 +452,11 @@ final class ArticleListViewModel: ObservableObject {
 
     func toggleUnreadFilter() async {
         unreadOnly.toggle()
+        await clearAndLoad()
+    }
+
+    /// Empties the list and loads it again, for a change to what it shows.
+    private func clearAndLoad() async {
         // Cleared before the articles, so emptying the list does not
         // overwrite the cache, and the other filter's cache is not written
         // while it is restored.
@@ -563,7 +623,7 @@ final class ArticleListViewModel: ObservableObject {
     /// again when an article opens, and would make every write large.
     /// The full content is kept separately, per article.
     private func saveToCache() {
-        guard savesToCache, isReady else { return }
+        guard savesToCache, isReady, selection != .search else { return }
         let page = articles.prefix(firstPageCount).map { article in
             var article = article
             article.content = ""
@@ -583,8 +643,9 @@ final class ArticleListViewModel: ObservableObject {
         case NetworkError.noConnection:
             lostConnection = true
             // The list notes that it is offline; an alert adds nothing
-            // while there are articles to read.
-            if !articles.isEmpty { return }
+            // while there are articles to read, and would appear on every
+            // pause in typing a search.
+            if !articles.isEmpty || selection == .search { return }
         default:
             break
         }

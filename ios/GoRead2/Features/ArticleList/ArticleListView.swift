@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Paginated article list for one feed or the merged "All Articles" stream:
 /// infinite scroll via cursor pagination, an All/Unread control above the
-/// rows, and pull-to-refresh. Opening an article marks it read immediately. Rows offer
+/// rows, and pull-to-refresh. Also lists starred articles and title search
+/// results, without the control. Opening an article marks it read immediately. Rows offer
 /// star (leading) and mark read/unread (trailing) swipe actions, and the
 /// All Articles list carries a mark-all-read toolbar button (the endpoint is
 /// account-wide, so per-feed lists do not offer it).
@@ -42,7 +43,7 @@ struct ArticleListView: View {
                 ProgressView()
             } else if viewModel.articles.isEmpty, viewModel.loadFailed {
                 loadFailedState
-            } else if viewModel.articles.isEmpty {
+            } else if viewModel.articles.isEmpty, !viewModel.hasMorePages || viewModel.isOffline {
                 emptyState
             } else {
                 articleList
@@ -51,7 +52,9 @@ struct ArticleListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Outside the states above, so the control stays put while a filter
         // loads and is there to switch back from an empty list.
-        .safeAreaInset(edge: .top, spacing: 0) { filterBar }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if selection.isStream { filterBar }
+        }
         .navigationTitle(title ?? selection.title)
         .inlineNavigationTitle()
         .toolbar {
@@ -90,7 +93,10 @@ struct ArticleListView: View {
             // first appearance should load, or pagination state would reset
             // mid-scroll. Cached data from the last session does not count
             // as loaded, so it is always revalidated.
-            guard !viewModel.hasLoaded else { return }
+            guard !viewModel.hasLoaded else {
+                viewModel.removeUnstarred()
+                return
+            }
             await viewModel.load()
             // On iPad, pre-select the first unread article so the reader
             // pane isn't empty on launch, matching Mail/News-style split
@@ -99,7 +105,7 @@ struct ArticleListView: View {
             // is left alone. This waits for the server's list rather than
             // using the cached one: opening an article marks it read, and a
             // cached article may since have been read on another device.
-            if let selectedArticleID, selectedArticleID.wrappedValue == nil {
+            if selection.isStream, let selectedArticleID, selectedArticleID.wrappedValue == nil {
                 selectedArticleID.wrappedValue = viewModel.articles.first(where: { !$0.isRead })?.id
             }
         }
@@ -177,7 +183,7 @@ struct ArticleListView: View {
         ForEach(viewModel.articles) { article in
             row(for: article)
                 .background {
-                    if marksReadOnScroll {
+                    if marksReadOnScroll, selection.isStream {
                         ScrolledPastReporter(listTop: listTop) {
                             viewModel.markReadThrough(article.id)
                         }
@@ -212,8 +218,10 @@ struct ArticleListView: View {
                 ProgressView()
                 Spacer()
             }
-            .onAppear {
-                Task { await viewModel.loadMore() }
+            // Runs again after each page, since a page can be empty and
+            // leave this row on screen.
+            .task(id: viewModel.nextCursor) {
+                await viewModel.loadMore()
             }
         }
     }
@@ -231,7 +239,27 @@ struct ArticleListView: View {
         }
     }
 
+    @ViewBuilder
     private var emptyState: some View {
+        switch selection {
+        case .all, .feed:
+            streamEmptyState
+        case .starred:
+            EmptyStateView(systemImage: "star",
+                           title: "No Starred Articles",
+                           message: "Star an article to find it here later.")
+        case .search where viewModel.searchQuery.isEmpty:
+            EmptyStateView(systemImage: "magnifyingglass",
+                           title: "Search Articles",
+                           message: "Find articles by the words in their titles.")
+        case .search:
+            EmptyStateView(systemImage: "magnifyingglass",
+                           title: "No Results",
+                           message: "No article titles match “\(viewModel.searchQuery)”.")
+        }
+    }
+
+    private var streamEmptyState: some View {
         VStack(spacing: 16) {
             EmptyStateView(systemImage: viewModel.unreadOnly ? "checkmark.circle" : "tray",
                            title: viewModel.unreadOnly ? "All Caught Up!" : "No Articles Yet",
@@ -316,6 +344,47 @@ struct ArticleListScreen: View {
             .onAppear {
                 viewModel.onUnreadCountChange = onUnreadCountChange
             }
+    }
+}
+
+extension View {
+    /// Adds a search field that searches `viewModel` on a pause in typing.
+    /// On iOS 17 and macOS 14, `isFocused` puts the cursor in the field.
+    func articleSearch(_ viewModel: ArticleListViewModel, isFocused: Binding<Bool>? = nil) -> some View {
+        modifier(ArticleSearchModifier(viewModel: viewModel, isFocused: isFocused))
+    }
+}
+
+private struct ArticleSearchModifier: ViewModifier {
+    @ObservedObject var viewModel: ArticleListViewModel
+    let isFocused: Binding<Bool>?
+
+    #if os(iOS)
+    private let placement = SearchFieldPlacement.navigationBarDrawer(displayMode: .always)
+    #else
+    private let placement = SearchFieldPlacement.automatic
+    #endif
+
+    func body(content: Content) -> some View {
+        field(content)
+            .autocorrectionDisabled()
+            .onSubmit(of: .search) { Task { await viewModel.search() } }
+            .task(id: viewModel.searchText) {
+                // Cancelled by the next keystroke. The search itself is not,
+                // so leaving the screen does not lose it.
+                guard (try? await Task.sleep(nanoseconds: 400_000_000)) != nil else { return }
+                Task { await viewModel.search() }
+            }
+    }
+
+    @ViewBuilder
+    private func field(_ content: Content) -> some View {
+        if #available(iOS 17, macOS 14, *), let isFocused {
+            content.searchable(text: $viewModel.searchText, isPresented: isFocused,
+                               placement: placement, prompt: "Article titles")
+        } else {
+            content.searchable(text: $viewModel.searchText, placement: placement, prompt: "Article titles")
+        }
     }
 }
 
