@@ -80,28 +80,32 @@ declare -A DURATION_SECONDS=(
 # the release did.
 declare -A WARN_ONLY=([latency_p95]=1)
 
-declare -A BREACH_STREAK=(
-  [5xx]=0 [latency_p95]=0 [instances]=0 [ds_read]=0 [ds_write]=0 [egress]=0
-)
+# Length of one metric point. Every threshold applies to a one-minute value.
+POINT_SECONDS=60
 
-query_latest() {
+# The watch covers whole minutes from its own start, so nothing the previous
+# version did counts against the release.
+WATCH_START=$(( ($(date +%s) + POINT_SECONDS - 1) / POINT_SECONDS * POINT_SECONDS ))
+
+# Prints "<newest value> <longest breach in seconds>" for a signal, or nothing
+# if it has no data yet. A breach is a run of consecutive minutes above the
+# threshold; a minute without a point ends it. Every poll reads the whole watch
+# again, so a minute counts once however many polls see it, and points that
+# arrive late are still counted.
+query_signal() {
   local key="$1"
-  # Cloud Monitoring ingestion lags real time by up to a few minutes for
-  # App Engine/Datastore metrics, so the lookback window must be wider than
-  # the poll interval or every query comes back empty. points[] is newest
-  # first, so points[0] is still the freshest data available regardless of
-  # how much of the window is empty.
-  local end start
-  end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  start="$(date -u -d "@$(( $(date +%s) - 300 ))" +%Y-%m-%dT%H:%M:%SZ)"
+  # Whole minutes keep the point boundaries the same from poll to poll.
+  local end
+  end=$(( $(date +%s) / POINT_SECONDS * POINT_SECONDS ))
+  if [ "$end" -le "$WATCH_START" ]; then return; fi
 
   local response
   response=$(curl -s -G "https://monitoring.googleapis.com/v3/projects/${PROJECT}/timeSeries" \
     -H "Authorization: Bearer ${ACCESS_TOKEN}" \
     --data-urlencode "filter=${FILTER[$key]}" \
-    --data-urlencode "interval.startTime=${start}" \
-    --data-urlencode "interval.endTime=${end}" \
-    --data-urlencode "aggregation.alignmentPeriod=${POLL_INTERVAL_SECONDS}s" \
+    --data-urlencode "interval.startTime=$(date -u -d "@${WATCH_START}" +%Y-%m-%dT%H:%M:%SZ)" \
+    --data-urlencode "interval.endTime=$(date -u -d "@${end}" +%Y-%m-%dT%H:%M:%SZ)" \
+    --data-urlencode "aggregation.alignmentPeriod=${POINT_SECONDS}s" \
     --data-urlencode "aggregation.perSeriesAligner=${ALIGNER[$key]}" \
     --data-urlencode "aggregation.crossSeriesReducer=${REDUCER[$key]}")
 
@@ -113,7 +117,19 @@ query_latest() {
     return
   fi
 
-  echo "$response" | jq -r '.timeSeries[0].points[0].value.doubleValue // .timeSeries[0].points[0].value.int64Value // empty'
+  echo "$response" | jq -r --argjson limit "${THRESHOLD[$key]}" --argjson step "$POINT_SECONDS" '
+    [.timeSeries[0].points[]? | {
+      at: (.interval.endTime | fromdateiso8601),
+      value: (.value | .doubleValue // .int64Value | tonumber)
+    }] | sort_by(.at) | select(length > 0)
+    | last.value as $newest
+    | reduce .[] as $p ({at: 0, run: 0, longest: 0};
+        .run = (if $p.value <= $limit then 0
+                elif $p.at - .at == $step then .run + $step
+                else $step end)
+        | .at = $p.at
+        | .longest = ([.longest, .run] | max))
+    | "\($newest) \(.longest)"'
 }
 
 data_points=0
@@ -123,23 +139,16 @@ while [ "$elapsed" -lt "$WATCH_SECONDS" ]; do
   ACCESS_TOKEN="$(gcloud auth print-access-token)"
 
   for key in "${!FILTER[@]}"; do
-    value=$(query_latest "$key")
+    read -r value breach <<< "$(query_signal "$key")"
     if [ -z "$value" ]; then
       echo "[health-watch] ${key}: no data point this poll (skipping)"
       continue
     fi
     data_points=$(( data_points + 1 ))
 
-    breached=$(awk -v v="$value" -v t="${THRESHOLD[$key]}" 'BEGIN { print (v > t) ? 1 : 0 }')
-    if [ "$breached" = "1" ]; then
-      BREACH_STREAK[$key]=$(( BREACH_STREAK[$key] + POLL_INTERVAL_SECONDS ))
-      echo "[health-watch] ${key}: ${value} > threshold ${THRESHOLD[$key]} (sustained ${BREACH_STREAK[$key]}s / needs ${DURATION_SECONDS[$key]}s)"
-    else
-      echo "[health-watch] ${key}: ${value} <= threshold ${THRESHOLD[$key]}, OK"
-      BREACH_STREAK[$key]=0
-    fi
+    echo "[health-watch] ${key}: ${value} (threshold ${THRESHOLD[$key]}), longest breach ${breach}s of ${DURATION_SECONDS[$key]}s"
 
-    if [ "${BREACH_STREAK[$key]}" -ge "${DURATION_SECONDS[$key]}" ]; then
+    if [ "$breach" -ge "${DURATION_SECONDS[$key]}" ]; then
       if [ -n "${WARN_ONLY[$key]:-}" ]; then
         # Once per signal; the readings above still log every poll.
         if [[ " $warned " != *" $key "* ]]; then
