@@ -208,6 +208,8 @@ struct ArticleReaderView: View {
                 }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            } else {
+                LookForOlderButton(viewModel: viewModel)
             }
         }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

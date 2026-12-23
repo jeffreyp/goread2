@@ -36,6 +36,7 @@ struct ArticleListView: View {
     @State private var listTop: CGFloat = 0
     @AppStorage(PreferenceKey.accent) private var accent = AccentChoice.blue
     @AppStorage(PreferenceKey.marksReadOnScroll) private var marksReadOnScroll = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -43,7 +44,8 @@ struct ArticleListView: View {
                 ProgressView()
             } else if viewModel.articles.isEmpty, viewModel.loadFailed {
                 loadFailedState
-            } else if viewModel.articles.isEmpty, !viewModel.hasMorePages || viewModel.isOffline {
+            } else if viewModel.articles.isEmpty,
+                      !viewModel.hasMorePages || viewModel.isOffline || viewModel.isPagingPaused {
                 emptyState
             } else {
                 articleList
@@ -86,6 +88,10 @@ struct ArticleListView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(viewModel.errorMessage ?? "")
+        }
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active else { return }
+            Task { await viewModel.checkForNewArticles() }
         }
         .task {
             viewModel.onSessionExpired = { authManager.sessionExpired() }
@@ -144,13 +150,13 @@ struct ArticleListView: View {
     }
 
     private var articleList: some View {
-        Group {
-            if let selectedArticleID {
-                // List(selection:) highlights the row on a programmatic
-                // selection change (e.g. the j/k shortcuts in SplitRootView)
-                // but does not scroll to reveal it, so the highlight can
-                // move off-screen while paging. Follow it explicitly.
-                ScrollViewReader { proxy in
+        ScrollViewReader { proxy in
+            Group {
+                if let selectedArticleID {
+                    // List(selection:) highlights the row on a programmatic
+                    // selection change (e.g. the j/k shortcuts in SplitRootView)
+                    // but does not scroll to reveal it, so the highlight can
+                    // move off-screen while paging. Follow it explicitly.
                     List(selection: selectedArticleID) { articleRows }
                         .onChange(of: selectedArticleID.wrappedValue) { newValue in
                             guard let newValue else { return }
@@ -158,23 +164,50 @@ struct ArticleListView: View {
                                 proxy.scrollTo(newValue, anchor: .center)
                             }
                         }
+                } else {
+                    List { articleRows }
                 }
-            } else {
-                List { articleRows }
             }
+            .listStyle(.plain)
+            .overlay(alignment: .top) {
+                if viewModel.hasNewArticles {
+                    newArticlesButton {
+                        viewModel.showNewArticles(keeping: selectedArticleID?.wrappedValue)
+                        guard let first = viewModel.articles.first?.id else { return }
+                        // The list has the new rows only after this update.
+                        DispatchQueue.main.async {
+                            withAnimation { proxy.scrollTo(first, anchor: .top) }
+                        }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if viewModel.isShowingStaleData {
+                    OfflineBanner(fetchedAt: viewModel.fetchedAt, isOffline: viewModel.isOffline)
+                }
+            }
+            .refreshable { await refresh() }
         }
-        .listStyle(.plain)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if viewModel.isShowingStaleData {
-                OfflineBanner(fetchedAt: viewModel.fetchedAt, isOffline: viewModel.isOffline)
-            }
+    }
+
+    private func newArticlesButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("New Articles", systemImage: "arrow.up")
+                .font(.subheadline.weight(.semibold))
         }
-        .refreshable {
-            if let refreshAction {
-                await refreshAction()
-            } else {
-                await viewModel.load()
-            }
+        .buttonStyle(.borderedProminent)
+        #if os(iOS)
+        .buttonBorderShape(.capsule)
+        #endif
+        .shadow(radius: 4, y: 2)
+        .padding(.top, 8)
+    }
+
+    private func refresh() async {
+        if let refreshAction {
+            await refreshAction()
+        } else {
+            await viewModel.load()
         }
     }
 
@@ -215,13 +248,17 @@ struct ArticleListView: View {
         if viewModel.hasMorePages, !viewModel.isOffline {
             HStack {
                 Spacer()
-                ProgressView()
+                if viewModel.isPagingPaused {
+                    LookForOlderButton(viewModel: viewModel)
+                } else {
+                    ProgressView()
+                        // Runs again after each page, since a page of search
+                        // results can be empty and leave this row on screen.
+                        .task(id: viewModel.nextCursor) {
+                            await viewModel.loadMore()
+                        }
+                }
                 Spacer()
-            }
-            // Runs again after each page, since a page can be empty and
-            // leave this row on screen.
-            .task(id: viewModel.nextCursor) {
-                await viewModel.loadMore()
             }
         }
     }
@@ -243,7 +280,14 @@ struct ArticleListView: View {
     private var emptyState: some View {
         switch selection {
         case .all, .feed:
-            streamEmptyState
+            // Scrollable so that it can be pulled to refresh.
+            GeometryReader { proxy in
+                ScrollView {
+                    streamEmptyState
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+                .refreshable { await refresh() }
+            }
         case .starred:
             EmptyStateView(systemImage: "star",
                            title: "No Starred Articles",
@@ -273,6 +317,7 @@ struct ArticleListView: View {
                 Button("View All Articles") {
                     Task { await viewModel.toggleUnreadFilter() }
                 }
+                LookForOlderButton(viewModel: viewModel)
             }
         }
     }
@@ -297,6 +342,23 @@ struct ArticleListView: View {
             get: { viewModel.errorMessage != nil },
             set: { if !$0 { viewModel.errorMessage = nil } }
         )
+    }
+}
+
+/// Continues an unread-only list past the read articles where it paused, or
+/// nothing when the list has not paused.
+struct LookForOlderButton: View {
+    @ObservedObject var viewModel: ArticleListViewModel
+
+    var body: some View {
+        if viewModel.isLookingForOlder {
+            ProgressView()
+        } else if viewModel.isPagingPaused, viewModel.hasMorePages, !viewModel.isOffline {
+            Button("Look for Older Articles") {
+                Task { await viewModel.lookForOlder() }
+            }
+            .buttonStyle(.borderless)
+        }
     }
 }
 

@@ -36,14 +36,21 @@ final class ArticleListViewModel: ObservableObject {
     /// one succeeds or the device's network path returns.
     @Published private(set) var lostConnection = false
     @Published private(set) var isLoadingMore = false
+    /// True after an unread-only page came back empty. The server skips read
+    /// articles a stretch at a time, so more empty pages usually follow, back
+    /// through months of them. The list and the reader stop there and offer
+    /// `lookForOlder()` instead.
+    @Published private(set) var isPagingPaused = false
+    @Published private(set) var isLookingForOlder = false
+    /// A newer first page found by `checkForNewArticles()`, held until the
+    /// user asks for it so the list does not change under them.
+    @Published private var pendingPage: PaginatedArticles?
     /// The article the end-of-list page follows: the one the reader moved
     /// forward from to reach it. Pages loaded after that move put further
     /// articles after it, and the reader continues into them.
     @Published private(set) var endOfListAnchorID: Int?
     /// True while the end-of-list page looks for further articles in the
-    /// background. An unread-only list can return several empty pages in a
-    /// row while the server scans past read articles, so the reader shows
-    /// the end-of-list page during the search instead of waiting on it.
+    /// background, which the reader shows instead of waiting on it.
     @Published private(set) var isSearchingForMore = false
     /// The All Articles stream opens unread-only, since its common use is
     /// catching up; per-feed lists open showing everything.
@@ -108,6 +115,11 @@ final class ArticleListViewModel: ObservableObject {
     private var loadMoreTask: Task<Bool, Never>?
     /// The end-of-list page's background search, while it runs.
     private var searchTask: Task<Void, Never>?
+    /// The least time between a load or check and the next check for new
+    /// articles.
+    private static let newArticleCheckInterval: TimeInterval = 15 * 60
+    private var checkedForNewAt: Date?
+    private var isCheckingForNew = false
     /// Articles the user marked unread, which scrolling past leaves alone.
     private var keptUnread: Set<Int> = []
     /// Full-content fetches currently in flight, keyed by article ID.
@@ -186,6 +198,7 @@ final class ArticleListViewModel: ObservableObject {
     }
 
     private func setAllRead() {
+        pendingPage = nil
         articles = articles.map { article in
             var article = article
             article.isRead = true
@@ -212,6 +225,7 @@ final class ArticleListViewModel: ObservableObject {
         firstPageCursor = cached.nextCursor
         fetchedAt = cached.fetchedAt
         isShowingCachedData = true
+        isPagingPaused = pausesPaging(after: cached.articles)
     }
 
     /// Re-enables actions when the network path returns, and replaces a
@@ -293,7 +307,7 @@ final class ArticleListViewModel: ObservableObject {
         if articles.indices.contains(target) {
             // Approaching the end of the loaded pages: fetch the next one so
             // "next" keeps working past the page boundary.
-            if offset > 0, target >= articles.count - 3 {
+            if offset > 0, target >= articles.count - 3, !isPagingPaused {
                 Task { await loadMore() }
             }
             return articles[target].id
@@ -305,13 +319,13 @@ final class ArticleListViewModel: ObservableObject {
     }
 
     /// Loads further pages in the background until one adds an article
-    /// after the end-of-list anchor, the server has no more, or a fetch
-    /// fails. No-op while a search is already running.
+    /// after the end-of-list anchor, paging pauses, the server has no more,
+    /// or a fetch fails. No-op while a search is already running.
     private func searchForMore() {
-        guard searchTask == nil, hasMorePages else { return }
+        guard searchTask == nil, hasMorePages, !isPagingPaused else { return }
         isSearchingForMore = true
         searchTask = Task {
-            while !Task.isCancelled, hasMorePages, articleAfterEndOfList == nil {
+            while !Task.isCancelled, hasMorePages, !isPagingPaused, articleAfterEndOfList == nil {
                 guard await loadMore() else { break }
             }
             // A cancelled search has already been cleared, and a newer one
@@ -346,32 +360,106 @@ final class ArticleListViewModel: ObservableObject {
             // The filter or query changed while this was in flight; the
             // load that change started owns the list now.
             guard unreadOnly == requestedFilter, searchQuery == requestedQuery else { return }
-            firstPageCount = page.articles.count
-            firstPageCursor = page.nextCursor
-            nextCursor = page.nextCursor
-            isShowingCachedData = false
-            loadFailed = false
-            lostConnection = false
-            fetchedAt = Date()
-            // Content that could not be fetched offline may be fetched now.
-            let missingOffline = contentMissingOffline
-            contentUnavailable.subtract(missingOffline)
-            contentMissingOffline = []
-            // Set before the articles so their write to the cache goes
-            // through.
-            hasLoaded = true
-            articles = keepingLoadedContent(page.articles)
-            // The reader fetches content when an article opens, so one open
-            // now would otherwise wait on a placeholder.
-            for id in missingOffline {
-                Task { await loadContent(for: id) }
-            }
+            replaceList(with: page)
         } catch {
             guard unreadOnly == requestedFilter, searchQuery == requestedQuery else { return }
             loadFailed = !(error is CancellationError)
             handle(error)
         }
         hasLoaded = true
+    }
+
+    /// Puts a first page from the server on screen in place of the list.
+    private func replaceList(with page: PaginatedArticles) {
+        pendingPage = nil
+        firstPageCount = page.articles.count
+        firstPageCursor = page.nextCursor
+        nextCursor = page.nextCursor
+        isPagingPaused = pausesPaging(after: page.articles)
+        isShowingCachedData = false
+        loadFailed = false
+        lostConnection = false
+        fetchedAt = Date()
+        // Content that could not be fetched offline may be fetched now.
+        let missingOffline = contentMissingOffline
+        contentUnavailable.subtract(missingOffline)
+        contentMissingOffline = []
+        // Set before the articles so their write to the cache goes
+        // through.
+        hasLoaded = true
+        articles = keepingLoadedContent(page.articles)
+        // The reader fetches content when an article opens, so one open
+        // now would otherwise wait on a placeholder.
+        for id in missingOffline {
+            Task { await loadContent(for: id) }
+        }
+    }
+
+    private func pausesPaging(after page: [Article]) -> Bool {
+        selection.isStream && unreadOnly && page.isEmpty
+    }
+
+    /// True while a check has found articles the list does not show yet.
+    var hasNewArticles: Bool {
+        pendingPage != nil
+    }
+
+    /// Looks for articles published since the list loaded, for a return to
+    /// the app. It leaves the list alone and sets `hasNewArticles`, except
+    /// that an empty list shows them at once. No-op for lists other than
+    /// feeds, and within `newArticleCheckInterval` of the last load or check.
+    /// Failures are silent, since the user did not ask for the check.
+    func checkForNewArticles() async {
+        let last = max(fetchedAt ?? .distantPast, checkedForNewAt ?? .distantPast)
+        guard hasLoaded, selection.isStream, !isOffline, !isCheckingForNew,
+              Date().timeIntervalSince(last) >= Self.newArticleCheckInterval else { return }
+        isCheckingForNew = true
+        defer { isCheckingForNew = false }
+        let requestedFilter = unreadOnly
+        let requestedList = fetchedAt
+        do {
+            let page = try await fetchPage()
+            // A load or a filter change replaced the list meanwhile.
+            guard unreadOnly == requestedFilter, fetchedAt == requestedList else { return }
+            checkedForNewAt = Date()
+            guard containsNewArticles(page) else { return }
+            pendingPage = page
+            if articles.isEmpty { showNewArticles() }
+        } catch NetworkError.unauthorized {
+            onSessionExpired()
+        } catch {}
+    }
+
+    /// Whether `page` has unread articles missing from the list. Older ones
+    /// than the list has loaded do not count: in an unread-only list they
+    /// move onto the first page as the ones above them are read.
+    private func containsNewArticles(_ page: PaginatedArticles) -> Bool {
+        let loadedIDs = Set(articles.map(\.id))
+        let oldest = hasMorePages ? articles.last?.publishedAt : nil
+        return page.articles.contains { article in
+            !article.isRead && !loadedIDs.contains(article.id)
+                && article.publishedAt >= oldest ?? .distantPast
+        }
+    }
+
+    /// Replaces the list with the page `checkForNewArticles()` found. Read
+    /// and star changes made here since the check are kept, and so is the
+    /// article with `openID`, which the reader may be showing.
+    func showNewArticles(keeping openID: Int? = nil) {
+        guard let pendingPage else { return }
+        let current = Dictionary(articles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var fresh = pendingPage.articles.compactMap { article -> Article? in
+            guard let known = current[article.id] else { return article }
+            var article = article
+            article.isRead = known.isRead
+            article.isStarred = known.isStarred
+            return unreadOnly && article.isRead && article.id != openID ? nil : article
+        }
+        if let openID, let open = current[openID], !fresh.contains(where: { $0.id == openID }) {
+            let index = fresh.firstIndex { ($0.publishedAt, $0.id) < (open.publishedAt, open.id) }
+            fresh.insert(open, at: index ?? fresh.count)
+        }
+        replaceList(with: PaginatedArticles(articles: fresh, nextCursor: pendingPage.nextCursor))
     }
 
     private func fetchPage(after cursor: String? = nil) async throws -> PaginatedArticles {
@@ -429,6 +517,17 @@ final class ArticleListViewModel: ObservableObject {
         return loaded
     }
 
+    /// Resumes paging after `isPagingPaused`, for a few pages or until one
+    /// has articles.
+    func lookForOlder() async {
+        guard !isLookingForOlder else { return }
+        isLookingForOlder = true
+        defer { isLookingForOlder = false }
+        for _ in 0..<5 {
+            guard hasMorePages, isPagingPaused, await loadMore() else { return }
+        }
+    }
+
     private func loadPage(after cursor: String) async -> Bool {
         isLoadingMore = true
         defer { isLoadingMore = false }
@@ -443,6 +542,7 @@ final class ArticleListViewModel: ObservableObject {
             let loadedIDs = Set(articles.map(\.id))
             articles += page.articles.filter { !loadedIDs.contains($0.id) }
             nextCursor = page.nextCursor
+            isPagingPaused = pausesPaging(after: page.articles)
             return true
         } catch {
             handle(error)
@@ -469,6 +569,8 @@ final class ArticleListViewModel: ObservableObject {
         savesToCache = false
         articles = []
         nextCursor = nil
+        isPagingPaused = false
+        pendingPage = nil
         restoreFromCache()
         savesToCache = true
         await load()

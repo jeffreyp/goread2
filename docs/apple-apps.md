@@ -158,6 +158,14 @@ An import from the feed list, the settings screen, or the Mac File menu posts `O
 
 An All/Unread control sits above the rows. It stays in place while a filter loads and when the list is empty. On Mac, the View menu's Unread Only command changes the same setting.
 
+The list loads further pages as it scrolls. The server skips read articles a stretch at a time, so a page of an unread-only list can be empty and still have pages after it. Rather than request those one after another through months of read articles, the list stops at the first empty page and shows a Look for Older Articles button. Each tap requests up to five more pages, stopping at the first one with articles.
+
+### New Articles
+
+Returning to the app does not reload the article list. If at least 15 minutes have passed since the list was loaded or last checked, `ArticleListViewModel.checkForNewArticles()` fetches the first page in the background. When that page has unread articles missing from the list, a New Articles button appears over the top of the list, and the list changes only when it is tapped. An empty list shows them at once. A check that fails shows nothing. Pull-to-refresh reloads the list at any time.
+
+These checks cover All Articles and single feeds, not Starred or Search.
+
 The accent color is the `AccentColor` asset, with separate values for the Increase Contrast setting. It colors the unread dot, controls, and, on iPad, the selected row. On Mac, an accent color chosen in System Settings takes precedence over the asset.
 
 ## Starred and Search
@@ -187,7 +195,7 @@ The text size is a multiple of the system's Dynamic Type size, from 80% to 200%,
 Moving forward from the last article always leads somewhere, whatever the read state of the list, so Next Article is enabled on the last article. `ArticleListViewModel.destination(from:offset:)` decides where, for the toolbar buttons, the swipe gestures, the j and k keys, and the Mac menu commands alike. Moving forward from the last loaded article lands on the end-of-list page at once, without waiting for another page:
 
 - The page reads "All Caught Up!" when no loaded article is unread. Otherwise it reads "That's the Last Article" and gives the number of loaded articles still unread, which updates if a pending mark-read request completes.
-- When the server reports another page, the page shows a "Checking for older articles" line while further pages load in the background. An unread-only list can return several empty pages in a row while the server scans past read articles, so the search continues until a page brings an article, the server has no more, or a fetch fails. When an article arrives, the reader moves into it.
+- When the server reports another page, the page shows a "Checking for older articles" line while further pages load in the background. The search ends when a page brings an article, the server has no more, a fetch fails, or an unread-only list returns an empty page. In the last case the page offers the same Look for Older Articles button as the list. When an article arrives, the reader moves into it.
 
 From the end-of-list page, moving back returns to the article it follows and continues through earlier articles, including read ones. A refresh of the list stops the background search.
 

@@ -24,6 +24,11 @@ struct PaginatedArticles: Decodable {
     /// Cursor for the next page; nil when there are no more pages.
     let nextCursor: String?
 
+    init(articles: [Article], nextCursor: String?) {
+        self.articles = articles
+        self.nextCursor = nextCursor
+    }
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         articles = try container.decodeIfPresent([Article].self, forKey: .articles) ?? []
