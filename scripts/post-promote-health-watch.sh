@@ -8,7 +8,8 @@
 # latency. Exits 1 the moment any signal breaches its threshold for that
 # signal's configured duration, so the caller can trigger an auto-rollback
 # without waiting out the rest of the window. Exits 0 if the whole window
-# passes clean.
+# passes clean. Also exits 0, with a warning, if no signal returned any data:
+# that says nothing about the release, so it must not cause a rollback.
 #
 # Requires the caller to already be authenticated (gcloud auth) as a
 # principal with roles/monitoring.viewer.
@@ -99,9 +100,18 @@ query_latest() {
     --data-urlencode "aggregation.perSeriesAligner=${ALIGNER[$key]}" \
     --data-urlencode "aggregation.crossSeriesReducer=${REDUCER[$key]}")
 
+  local error
+  error=$(echo "$response" | jq -r '.error.message // empty' 2>/dev/null || echo "response is not JSON")
+  if [ -z "$response" ]; then error="no response"; fi
+  if [ -n "$error" ]; then
+    echo "[health-watch] ${key}: query failed: ${error}" >&2
+    return
+  fi
+
   echo "$response" | jq -r '.timeSeries[0].points[0].value.doubleValue // .timeSeries[0].points[0].value.int64Value // empty'
 }
 
+data_points=0
 elapsed=0
 while [ "$elapsed" -lt "$WATCH_SECONDS" ]; do
   ACCESS_TOKEN="$(gcloud auth print-access-token)"
@@ -112,6 +122,7 @@ while [ "$elapsed" -lt "$WATCH_SECONDS" ]; do
       echo "[health-watch] ${key}: no data point this poll (skipping)"
       continue
     fi
+    data_points=$(( data_points + 1 ))
 
     breached=$(awk -v v="$value" -v t="${THRESHOLD[$key]}" 'BEGIN { print (v > t) ? 1 : 0 }')
     if [ "$breached" = "1" ]; then
@@ -131,6 +142,11 @@ while [ "$elapsed" -lt "$WATCH_SECONDS" ]; do
   sleep "$POLL_INTERVAL_SECONDS"
   elapsed=$(( elapsed + POLL_INTERVAL_SECONDS ))
 done
+
+if [ "$data_points" -eq 0 ]; then
+  echo "::warning::The health watch got no metrics in ${WATCH_SECONDS}s, so it checked nothing. Look at the site and its logs."
+  exit 0
+fi
 
 echo "[health-watch] ${WATCH_SECONDS}s window passed clean, no thresholds breached"
 exit 0
