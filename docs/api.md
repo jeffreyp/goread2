@@ -435,7 +435,7 @@ Search article titles in subscribed feeds. The request changes nothing. It is a 
 
 An article matches when its title contains every word of `query`, in any order and ignoring case. `query` can have up to 200 characters.
 
-**Response**: `200 OK` with the same shape and order as `GET /api/feeds/:id/articles`, or `400 Bad Request` for an empty or overlong query. A search reads a limited number of titles per request, so a page can have fewer than `limit` articles, or none, and still have a `next_cursor`. The results are complete only when `next_cursor` is empty.
+**Response**: `200 OK` with the same shape and order as `GET /api/feeds/:id/articles`, or `400 Bad Request` for an empty or overlong query. A search reads titles for a limited time per request, so a page can have fewer than `limit` articles, or none, and still have a `next_cursor`. The results are complete only when `next_cursor` is empty. A new article can take up to five minutes to appear in search.
 
 **Example**:
 ```bash

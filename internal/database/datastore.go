@@ -65,6 +65,7 @@ type DatastoreDB struct {
 	projectID string
 
 	userFeeds *userFeedsCache
+	titles    *titleCache
 
 	// beforeUserPut, if set, runs in updateUser between reading and writing
 	// the User entity. Tests use it to start a delete mid-update.
@@ -199,6 +200,7 @@ func NewDatastoreDB(projectID string) (*DatastoreDB, error) {
 		client:    client,
 		projectID: projectID,
 		userFeeds: newUserFeedsCache(),
+		titles:    newTitleCache(),
 	}, nil
 }
 

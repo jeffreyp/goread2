@@ -23,19 +23,16 @@ const (
 	// once while their publish times are read.
 	starredArticleChunk = 100
 
-	// maxSearchTitlesPerFeed and maxSearchRounds bound the titles one search
-	// request reads. A search that reaches them returns a short page with a
-	// cursor.
-	maxSearchTitlesPerFeed = 500
-	maxSearchRounds        = 4
+	// A search reads titles in rounds. Each round at least doubles how far
+	// back it has read each feed, by between minSearchWindow and
+	// maxSearchWindow titles: most searches need few, and a feed with a long
+	// history would otherwise take many round trips. After searchTimeBudget a
+	// request starts no more rounds and returns a short page with a cursor, so
+	// that recent matches show while older titles are read.
+	minSearchWindow  = 500
+	maxSearchWindow  = 2000
+	searchTimeBudget = time.Second
 )
-
-// articleTitleProjection holds the fields a title search reads. Projections
-// come from the index alone, so a search never reads article content.
-type articleTitleProjection struct {
-	PublishedAt time.Time `datastore:"published_at"`
-	Title       string    `datastore:"title"`
-}
 
 func scanPositionFromCursor(cursor string) (scanPosition, error) {
 	if cursor == "" {
@@ -136,14 +133,16 @@ func (db *DatastoreDB) GetUserStarredArticlesPaginated(userID, limit int, cursor
 
 // SearchUserArticlesPaginated returns articles from the user's feeds whose
 // titles contain every word of query, newest first. Datastore has no text
-// search, so this reads titles and matches them here. A page can be short,
-// or empty, and still have a cursor for the older articles not yet read.
+// search, so this matches titles here, from a cache that can be a few minutes
+// old. A page can be short, or empty, and still have a cursor for the older
+// articles not yet read.
 func (db *DatastoreDB) SearchUserArticlesPaginated(userID int, query string, limit int, cursor string) (*ArticlePaginationResult, error) {
-	return db.searchUserArticles(userID, query, limit, cursor, maxSearchTitlesPerFeed)
+	return db.searchUserArticles(userID, query, limit, cursor, minSearchWindow)
 }
 
-func (db *DatastoreDB) searchUserArticles(userID int, query string, limit int, cursor string, window int) (*ArticlePaginationResult, error) {
-	defer logSlowQuery("SearchUserArticlesPaginated", time.Now())
+func (db *DatastoreDB) searchUserArticles(userID int, query string, limit int, cursor string, minWindow int) (*ArticlePaginationResult, error) {
+	start := time.Now()
+	defer logSlowQuery("SearchUserArticlesPaginated", start)
 	ctx, cancel := newDatastoreContext()
 	defer cancel()
 
@@ -151,99 +150,98 @@ func (db *DatastoreDB) searchUserArticles(userID int, query string, limit int, c
 	if err != nil {
 		return nil, err
 	}
-	feedIDs, feedTitles, err := db.userFeedTitles(userID)
+	feedIDs, feedNames, err := db.userFeedTitles(userID)
 	if err != nil {
 		return nil, err
 	}
 
 	matches := titleMatcher(query)
+	feeds := db.titles.get(feedIDs)
+	titles := make([]titleSnapshot, len(feeds))
+	for i, feed := range feeds {
+		titles[i] = feed.snapshot()
+	}
 	var found []articleRef
-	exhausted := false
-	for round := 0; round < maxSearchRounds && !exhausted && len(found) <= limit; round++ {
-		refs, frontier, err := db.matchingArticleRefs(ctx, feedIDs, pos, window, matches)
-		if err != nil {
-			return nil, err
-		}
-		// A feed with a full window may have more articles at or below its
-		// oldest one, so matches count only above the newest such time, the
-		// frontier, and the next round starts there. If a whole window
-		// shares one time, the scan cannot advance that way: take what was
-		// read and go strictly below it.
-		stuck := !frontier.IsZero() && pos.inclusive && frontier.Equal(pos.at)
-		for _, ref := range refs {
-			if frontier.IsZero() || ref.publishedAt.After(frontier) || (stuck && ref.publishedAt.Equal(frontier)) {
-				found = append(found, ref)
+	var frontier time.Time
+	for {
+		// A feed not read to its end may have more articles at or below its
+		// oldest title so far. Matches count only above the newest such time,
+		// the frontier.
+		frontier = time.Time{}
+		unread := false
+		for _, t := range titles {
+			if t.complete {
+				continue
+			}
+			if len(t.rows) == 0 {
+				unread = true
+			} else if oldest := t.rows[len(t.rows)-1].publishedAt; oldest.After(frontier) {
+				frontier = oldest
 			}
 		}
-		exhausted = frontier.IsZero()
-		pos = scanPosition{at: frontier, id: math.MaxInt64, inclusive: true}
-		if stuck {
-			pos.id = 0
-			pos.inclusive = false
+		if !unread {
+			found = matchingTitles(feedIDs, titles, pos, frontier, matches)
+			if frontier.IsZero() || len(found) > limit {
+				break
+			}
+			// The budget applies once the scan is past the cursor, so that
+			// every request gets further than the one before it.
+			if time.Since(start) > searchTimeBudget && (pos.at.IsZero() || frontier.Before(pos.at)) {
+				break
+			}
+		}
+		if err := db.readTitles(ctx, feeds, titles, minWindow); err != nil {
+			return nil, err
 		}
 	}
 	sortArticleRefs(found)
 
-	result, err := db.articlePage(ctx, userID, found, limit, feedTitles)
+	result, err := db.articlePage(ctx, userID, found, limit, feedNames)
 	if err != nil {
 		return nil, err
 	}
-	if result.NextCursor == "" && !exhausted {
-		result.NextCursor = encodeSQLiteCursor(int(pos.id), pos.at)
+	if result.NextCursor == "" && !frontier.IsZero() {
+		result.NextCursor = encodeSQLiteCursor(math.MaxInt64, frontier)
 	}
 	return result, nil
 }
 
-// matchingArticleRefs reads up to window titles per feed, newest first from
-// pos, and returns the articles that match. frontier is the newest time at
-// which some feed's window ended, or zero if every feed was read to its end.
-func (db *DatastoreDB) matchingArticleRefs(ctx context.Context, feedIDs []int64, pos scanPosition, window int, matches func(string) bool) (refs []articleRef, frontier time.Time, err error) {
-	type feedResult struct {
-		refs   []articleRef
-		oldest time.Time // zero unless the window was full
-	}
-	results := make([]feedResult, len(feedIDs))
+// readTitles reads another window of every feed that has more, and updates
+// titles.
+func (db *DatastoreDB) readTitles(ctx context.Context, feeds []*feedTitles, titles []titleSnapshot, minWindow int) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(maxConcurrentFeedProjections)
-	for i, fid := range feedIDs {
+	for i, feed := range feeds {
+		if titles[i].complete {
+			continue
+		}
 		g.Go(func() error {
-			query := datastore.NewQuery("Article").FilterField("feed_id", "=", fid)
-			if !pos.at.IsZero() {
-				op := "<"
-				if pos.inclusive {
-					op = "<="
-				}
-				query = query.FilterField("published_at", op, pos.at)
-			}
-			query = query.Order("-published_at").Limit(window).Project("published_at", "title")
-
-			var rows []articleTitleProjection
-			keys, err := db.client.GetAll(gctx, query, &rows)
-			if err != nil {
-				return fmt.Errorf("failed to read article titles for feed %d: %w", fid, err)
-			}
-			for j, row := range rows {
-				ref := articleRef{key: keys[j], feedID: fid, publishedAt: row.PublishedAt}
-				if pos.admits(ref) && matches(row.Title) {
-					results[i].refs = append(results[i].refs, ref)
-				}
-			}
-			if len(rows) == window {
-				results[i].oldest = rows[len(rows)-1].PublishedAt
-			}
-			return nil
+			have := len(titles[i].rows)
+			window := max(minWindow, min(have, maxSearchWindow))
+			var err error
+			titles[i], err = db.titles.readPast(gctx, db.client, feed, have, window)
+			return err
 		})
 	}
-	if err := g.Wait(); err != nil {
-		return nil, time.Time{}, err
-	}
-	for _, r := range results {
-		refs = append(refs, r.refs...)
-		if r.oldest.After(frontier) {
-			frontier = r.oldest
+	return g.Wait()
+}
+
+// matchingTitles returns the articles from pos on that match and are newer
+// than frontier.
+func matchingTitles(feedIDs []int64, titles []titleSnapshot, pos scanPosition, frontier time.Time, matches func(string) bool) []articleRef {
+	var refs []articleRef
+	for i, t := range titles {
+		for _, row := range t.rows {
+			if !frontier.IsZero() && !row.publishedAt.After(frontier) {
+				break
+			}
+			ref := articleRef{key: datastore.IDKey("Article", row.id, nil), feedID: feedIDs[i], publishedAt: row.publishedAt}
+			if pos.admits(ref) && matches(row.title) {
+				refs = append(refs, ref)
+			}
 		}
 	}
-	return refs, frontier, nil
+	return refs
 }
 
 // articlePage loads the first limit of refs, which are sorted, and sets a

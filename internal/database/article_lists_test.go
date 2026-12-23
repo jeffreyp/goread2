@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -179,25 +180,69 @@ func TestDatastoreArticleLists(t *testing.T) {
 	checkArticleLists(t, db, f, createDatastoreTestUser(t, db).ID)
 
 	// Windows smaller than the data: the scan needs several rounds and
-	// requests, and must neither skip nor repeat an article.
-	for _, window := range []int{3, 5, 7} {
+	// requests, and must neither skip nor repeat an article, whether each
+	// request finds the titles cached or starts over.
+	for _, window := range []int{1, 3, 5, 7} {
 		for _, limit := range []int{1, 4, 100} {
-			found := collectPages(t, limit, func(c string) (*ArticlePaginationResult, error) {
-				return db.searchUserArticles(f.userID, "needle", limit, c, window)
-			})
-			if got := articleIDs(found); !slices.Equal(got, f.matches) {
-				t.Errorf("window %d, limit %d: matches = %v, want %v", window, limit, got, f.matches)
+			for _, cached := range []bool{true, false} {
+				db.titles = newTitleCache()
+				found := collectPages(t, limit, func(c string) (*ArticlePaginationResult, error) {
+					if !cached {
+						db.titles = newTitleCache()
+					}
+					return db.searchUserArticles(f.userID, "needle", limit, c, window)
+				})
+				if got := articleIDs(found); !slices.Equal(got, f.matches) {
+					t.Errorf("window %d, limit %d, cached %v: matches = %v, want %v", window, limit, cached, got, f.matches)
+				}
 			}
 		}
 	}
-	// A window that one publish time fills cannot be read completely, but
-	// the scan must still end without repeating an article.
-	found := articleIDs(collectPages(t, 4, func(c string) (*ArticlePaginationResult, error) {
-		return db.searchUserArticles(f.userID, "needle", 4, c, 1)
-	}))
-	unique := slices.Clone(found)
-	slices.Sort(unique)
-	if len(slices.Compact(unique)) != len(found) {
-		t.Errorf("repeated articles: %v", found)
+}
+
+// TestDatastoreSearchTitleCache checks that searches share cached titles,
+// that concurrent ones agree, and that new articles appear on expiry.
+func TestDatastoreSearchTitleCache(t *testing.T) {
+	db := setupTestDatastoreDB(t)
+	feeds := [3]int{createDatastoreTestFeed(t, db).ID, createDatastoreTestFeed(t, db).ID, createDatastoreTestFeed(t, db).ID}
+	f := addArticleListFixture(t, db, createDatastoreTestUser(t, db).ID, feeds)
+	search := func(window int) []int {
+		page, err := db.searchUserArticles(f.userID, "needle", 100, "", window)
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		return articleIDs(page.Articles)
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if got := search(10); !slices.Equal(got, f.matches) {
+				t.Errorf("concurrent search = %v, want %v", got, f.matches)
+			}
+		})
+	}
+	wg.Wait()
+	// Two feeds of 12 articles each, read once.
+	if got := db.titles.size.Load(); got != 24 {
+		t.Errorf("cache holds %d titles, want 24", got)
+	}
+
+	added := &Article{FeedID: feeds[0], Title: "Newest needle", URL: "https://example.com/newest", PublishedAt: time.Now().Add(time.Hour), CreatedAt: time.Now()}
+	if err := db.AddArticle(added); err != nil {
+		t.Fatal(err)
+	}
+	if got := search(10); !slices.Equal(got, f.matches) {
+		t.Errorf("cached search = %v, want %v", got, f.matches)
+	}
+	for _, entry := range db.titles.feeds {
+		entry.expires = time.Now().Add(-time.Second)
+	}
+	if got, want := search(10), append([]int{added.ID}, f.matches...); !slices.Equal(got, want) {
+		t.Errorf("search after expiry = %v, want %v", got, want)
+	}
+	if got := db.titles.size.Load(); got != 25 {
+		t.Errorf("cache holds %d titles after expiry, want 25", got)
 	}
 }
