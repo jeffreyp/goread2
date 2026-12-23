@@ -7,7 +7,8 @@
 # (5xx rate, instance count, Datastore read/write rate, egress) plus p95
 # latency. Exits 1 the moment any signal breaches its threshold for that
 # signal's configured duration, so the caller can trigger an auto-rollback
-# without waiting out the rest of the window. Exits 0 if the whole window
+# without waiting out the rest of the window. p95 latency is the exception: a
+# sustained breach only warns. Exits 0 if the whole window
 # passes clean. Also exits 0, with a warning, if no signal returned any data:
 # that says nothing about the release, so it must not cause a rollback.
 #
@@ -30,9 +31,8 @@ POLL_INTERVAL_SECONDS="${POLL_INTERVAL_SECONDS:-60}"
 
 # Thresholds mirrored from monitoring/alert-policies.yaml (same filter,
 # aligner, reducer, and duration as the deployed alert policy). p95 latency
-# has no corresponding alert policy today; 3000ms is a conservative default
-# roughly 5x the app's typical baseline (~600ms) — revisit if that baseline
-# drifts.
+# has no corresponding alert policy today; 3000ms is several times the app's
+# typical value (~350ms).
 declare -A FILTER=(
   [5xx]='resource.type="gae_app" AND metric.type="appengine.googleapis.com/http/server/response_count" AND metric.label.response_code>=500 AND metric.label.response_code<600'
   [latency_p95]='resource.type="gae_app" AND metric.type="appengine.googleapis.com/http/server/response_latencies"'
@@ -75,6 +75,11 @@ declare -A DURATION_SECONDS=(
   [egress]=300
 )
 
+# Signals that warn instead of failing the watch. The latency metric has no path
+# label, so one slow feed-refresh request raises it for the whole app, whatever
+# the release did.
+declare -A WARN_ONLY=([latency_p95]=1)
+
 declare -A BREACH_STREAK=(
   [5xx]=0 [latency_p95]=0 [instances]=0 [ds_read]=0 [ds_write]=0 [egress]=0
 )
@@ -112,6 +117,7 @@ query_latest() {
 }
 
 data_points=0
+warned=""
 elapsed=0
 while [ "$elapsed" -lt "$WATCH_SECONDS" ]; do
   ACCESS_TOKEN="$(gcloud auth print-access-token)"
@@ -134,6 +140,14 @@ while [ "$elapsed" -lt "$WATCH_SECONDS" ]; do
     fi
 
     if [ "${BREACH_STREAK[$key]}" -ge "${DURATION_SECONDS[$key]}" ]; then
+      if [ -n "${WARN_ONLY[$key]:-}" ]; then
+        # Once per signal; the readings above still log every poll.
+        if [[ " $warned " != *" $key "* ]]; then
+          echo "::warning::${key} exceeded ${THRESHOLD[$key]} for ${DURATION_SECONDS[$key]}s (latest value: ${value}). This does not trigger a rollback. Check whether a feed refresh was running."
+          warned="$warned $key"
+        fi
+        continue
+      fi
       echo "::error::Health watch breach: ${key} exceeded threshold ${THRESHOLD[$key]} for ${DURATION_SECONDS[$key]}s (latest value: ${value})" >&2
       exit 1
     fi
@@ -148,5 +162,5 @@ if [ "$data_points" -eq 0 ]; then
   exit 0
 fi
 
-echo "[health-watch] ${WATCH_SECONDS}s window passed clean, no thresholds breached"
+echo "[health-watch] ${WATCH_SECONDS}s window finished without a breach that needs a rollback"
 exit 0
