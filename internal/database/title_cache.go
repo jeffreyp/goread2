@@ -18,10 +18,20 @@ const (
 	// enough to cover typing a query and paging through its results.
 	titleCacheTTL = 5 * time.Minute
 
-	// maxCachedTitles bounds the cache's memory, at very roughly 150 bytes a
-	// title. A search that starts above it empties the cache first.
-	maxCachedTitles = 150_000
+	// A search that starts with the cache above softTitleCacheBytes empties it
+	// first, and one that takes it above hardTitleCacheBytes reads no further.
+	// The gap leaves every search room to read. At a typical title length the
+	// soft limit is over 100,000 titles.
+	softTitleCacheBytes = 16 << 20
+	hardTitleCacheBytes = 32 << 20
+
+	// cachedTitleOverhead approximates a cachedTitle without its text,
+	// counting the spare capacity of the slice it is in.
+	cachedTitleOverhead = 80
 )
+
+// errTitleCacheFull stops a search at hardTitleCacheBytes.
+var errTitleCacheFull = errors.New("title cache is full")
 
 // articleTitleProjection holds the fields a title search reads. Projections
 // come from the index alone, so a search never reads article content.
@@ -41,6 +51,7 @@ type cachedTitle struct {
 type feedTitles struct {
 	feedID  int64
 	expires time.Time
+	bytes   atomic.Int64
 
 	mu       sync.Mutex
 	rows     []cachedTitle
@@ -54,11 +65,17 @@ type feedTitles struct {
 type titleCache struct {
 	mu    sync.Mutex
 	feeds map[int64]*feedTitles
-	size  atomic.Int64
+	bytes atomic.Int64
+
+	softLimit, hardLimit int64
 }
 
 func newTitleCache() *titleCache {
-	return &titleCache{feeds: make(map[int64]*feedTitles)}
+	return &titleCache{
+		feeds:     make(map[int64]*feedTitles),
+		softLimit: softTitleCacheBytes,
+		hardLimit: hardTitleCacheBytes,
+	}
 }
 
 // get returns the entries for feedIDs, in order, with an empty one for each
@@ -67,18 +84,21 @@ func newTitleCache() *titleCache {
 func (c *titleCache) get(feedIDs []int64) []*feedTitles {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.size.Load() > maxCachedTitles {
+	if c.bytes.Load() > c.softLimit {
 		c.feeds = make(map[int64]*feedTitles)
-		c.size.Store(0)
+		c.bytes.Store(0)
 	}
 	now := time.Now()
+	for id, entry := range c.feeds {
+		if now.After(entry.expires) {
+			c.bytes.Add(-entry.bytes.Load())
+			delete(c.feeds, id)
+		}
+	}
 	entries := make([]*feedTitles, len(feedIDs))
 	for i, id := range feedIDs {
 		entry := c.feeds[id]
-		if entry == nil || now.After(entry.expires) {
-			if entry != nil {
-				c.size.Add(-int64(len(entry.snapshot().rows)))
-			}
+		if entry == nil {
 			entry = &feedTitles{feedID: id, expires: now.Add(titleCacheTTL)}
 			c.feeds[id] = entry
 		}
@@ -101,12 +121,16 @@ func (f *feedTitles) snapshot() titleSnapshot {
 }
 
 // readPast makes f hold more than have rows, reading up to window more. It
-// reads nothing if another search has already done so, or if f is complete.
+// reads nothing if another search has already done so, or if f is complete,
+// and returns errTitleCacheFull if there is no room.
 func (c *titleCache) readPast(ctx context.Context, client *datastore.Client, f *feedTitles, have, window int) (titleSnapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.complete || len(f.rows) > have {
 		return titleSnapshot{f.rows, f.complete}, nil
+	}
+	if c.bytes.Load() > c.hardLimit {
+		return titleSnapshot{f.rows, f.complete}, errTitleCacheFull
 	}
 
 	query := datastore.NewQuery("Article").
@@ -118,6 +142,7 @@ func (c *titleCache) readPast(ctx context.Context, client *datastore.Client, f *
 		query = query.Start(*f.next)
 	}
 	rows := make([]cachedTitle, 0, window)
+	var bytes int64
 	it := client.Run(ctx, query)
 	for {
 		var row articleTitleProjection
@@ -129,6 +154,7 @@ func (c *titleCache) readPast(ctx context.Context, client *datastore.Client, f *
 			return titleSnapshot{}, fmt.Errorf("failed to read article titles for feed %d: %w", f.feedID, err)
 		}
 		rows = append(rows, cachedTitle{key.ID, row.PublishedAt, strings.ToLower(row.Title)})
+		bytes += int64(len(row.Title)) + cachedTitleOverhead
 	}
 	if len(rows) < window {
 		f.complete = true
@@ -140,6 +166,7 @@ func (c *titleCache) readPast(ctx context.Context, client *datastore.Client, f *
 		f.next = &next
 	}
 	f.rows = append(f.rows, rows...)
-	c.size.Add(int64(len(rows)))
+	f.bytes.Add(bytes)
+	c.bytes.Add(bytes)
 	return titleSnapshot{f.rows, f.complete}, nil
 }

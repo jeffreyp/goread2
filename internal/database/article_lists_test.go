@@ -225,8 +225,17 @@ func TestDatastoreSearchTitleCache(t *testing.T) {
 	}
 	wg.Wait()
 	// Two feeds of 12 articles each, read once.
-	if got := db.titles.size.Load(); got != 24 {
-		t.Errorf("cache holds %d titles, want 24", got)
+	size := func() (titles int, bytes int64) {
+		for _, entry := range db.titles.feeds {
+			for _, row := range entry.rows {
+				titles++
+				bytes += int64(len(row.title)) + cachedTitleOverhead
+			}
+		}
+		return titles, bytes
+	}
+	if titles, bytes := size(); titles != 24 || db.titles.bytes.Load() != bytes {
+		t.Errorf("cache holds %d titles and counts %d bytes, want 24 and %d", titles, db.titles.bytes.Load(), bytes)
 	}
 
 	added := &Article{FeedID: feeds[0], Title: "Newest needle", URL: "https://example.com/newest", PublishedAt: time.Now().Add(time.Hour), CreatedAt: time.Now()}
@@ -242,7 +251,25 @@ func TestDatastoreSearchTitleCache(t *testing.T) {
 	if got, want := search(10), append([]int{added.ID}, f.matches...); !slices.Equal(got, want) {
 		t.Errorf("search after expiry = %v, want %v", got, want)
 	}
-	if got := db.titles.size.Load(); got != 25 {
-		t.Errorf("cache holds %d titles after expiry, want 25", got)
+	if titles, bytes := size(); titles != 25 || db.titles.bytes.Load() != bytes {
+		t.Errorf("after expiry, cache holds %d titles and counts %d bytes, want 25 and %d", titles, db.titles.bytes.Load(), bytes)
+	}
+
+	// Above the soft limit the next search starts over, and still completes.
+	db.titles.softLimit = 1
+	if got, want := search(10), append([]int{added.ID}, f.matches...); !slices.Equal(got, want) {
+		t.Errorf("search above the soft limit = %v, want %v", got, want)
+	}
+	// At the hard limit it ends early without an error or a cursor, even from
+	// a cursor older than everything it could read.
+	db.titles.hardLimit = 1
+	for _, cursor := range []string{"", encodeSQLiteCursor(1, time.Now().AddDate(-50, 0, 0))} {
+		page, err := db.searchUserArticles(f.userID, "needle", 100, cursor, 2)
+		if err != nil || page.NextCursor != "" || len(page.Articles) >= len(f.matches) {
+			t.Errorf("search at the hard limit from %q = %+v, %v", cursor, page, err)
+		}
+		if titles, _ := size(); titles > 4 {
+			t.Errorf("cache holds %d titles at the hard limit, want at most 4", titles)
+		}
 	}
 }

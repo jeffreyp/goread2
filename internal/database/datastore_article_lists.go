@@ -190,7 +190,13 @@ func (db *DatastoreDB) searchUserArticles(userID int, query string, limit int, c
 				break
 			}
 		}
-		if err := db.readTitles(ctx, feeds, titles, minWindow); err != nil {
+		if err := db.readTitles(ctx, feeds, titles, minWindow); errors.Is(err, errTitleCacheFull) {
+			// Going back further, now or from a cursor, would need more memory
+			// than there is, so the results end here.
+			log.Printf("Search for user %d stopped at the title cache's limit, at %s", userID, frontier.Format(time.DateOnly))
+			frontier = time.Time{}
+			break
+		} else if err != nil {
 			return nil, err
 		}
 	}
