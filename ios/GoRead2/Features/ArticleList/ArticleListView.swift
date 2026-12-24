@@ -268,7 +268,7 @@ struct ArticleListView: View {
         if let selectedArticleID {
             ArticleRow(article: article)
                 .tag(article.id)
-                .selectedRowTint(accent.color, isSelected: selectedArticleID.wrappedValue == article.id)
+                .selectedRowBackground(isSelected: selectedArticleID.wrappedValue == article.id)
         } else {
             NavigationLink(value: article) {
                 ArticleRow(article: article)

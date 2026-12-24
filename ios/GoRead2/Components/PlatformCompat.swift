@@ -167,14 +167,20 @@ extension View {
         #endif
     }
 
-    /// Accent-tinted background for the selected row of a split-view list.
-    /// Mac lists already highlight the selection in the accent color, and
-    /// dim it when the window loses focus, so the override applies only on
-    /// iOS, where the system highlight is gray.
+    /// Quiet background for the selected row of a split-view list: a gray
+    /// rounded rectangle inset from the column's edges, so the selection does
+    /// not compete with the reader beside it. Mac lists draw their own inset
+    /// highlight, and dim it when the window loses focus, so the override
+    /// applies only on iOS, where the system highlight spans the column.
     @ViewBuilder
-    func selectedRowTint(_ color: Color, isSelected: Bool) -> some View {
+    func selectedRowBackground(isSelected: Bool) -> some View {
         #if os(iOS)
-        listRowBackground(isSelected ? color.opacity(0.15) : nil)
+        listRowBackground(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isSelected ? Color(.tertiarySystemFill) : .clear)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+        )
         #else
         self
         #endif

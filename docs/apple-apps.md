@@ -166,7 +166,7 @@ Returning to the app does not reload the article list. If at least 15 minutes ha
 
 These checks cover All Articles and single feeds, not Starred or Search.
 
-The accent color is the `AccentColor` asset, with separate values for the Increase Contrast setting. It colors the unread dot, controls, and, on iPad, the selected row. On Mac, an accent color chosen in System Settings takes precedence over the asset.
+The accent color is the `AccentColor` asset, with separate values for the Increase Contrast setting. It colors the unread dot and controls. On iPad, the selected article has a neutral gray, inset highlight instead, so that it does not compete with the reader. On Mac, an accent color chosen in System Settings takes precedence over the asset.
 
 ## Starred and Search
 
