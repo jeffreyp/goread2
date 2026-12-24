@@ -188,6 +188,8 @@ List user's subscribed feeds.
 ]
 ```
 
+`last_had_new_content` is the last time a fetch found new articles, including the first fetch when the feed was added. It is `0001-01-01T00:00:00Z` for a feed that has never had any.
+
 **Example**:
 ```bash
 curl "http://localhost:8080/api/feeds" \

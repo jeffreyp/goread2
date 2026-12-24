@@ -196,6 +196,26 @@ func (fs *FeedService) SetHTTPClient(client HTTPClient) {
 	fs.httpClient = client
 }
 
+// newFeed returns the record for a feed that has just been fetched for the first
+// time.
+func newFeed(url string, data *FeedData) *database.Feed {
+	now := time.Now()
+	feed := &database.Feed{
+		Title:                 data.Title,
+		URL:                   url,
+		Description:           data.Description,
+		CreatedAt:             now,
+		UpdatedAt:             now,
+		LastFetch:             now,
+		LastChecked:           now,
+		AverageUpdateInterval: 0, // Will be calculated after first few updates
+	}
+	if len(data.Articles) > 0 {
+		feed.LastHadNewContent = now
+	}
+	return feed
+}
+
 func (fs *FeedService) AddFeed(url string) (*database.Feed, error) {
 	ctx := context.Background()
 	feedData, err := fs.fetchFeed(ctx, url)
@@ -203,19 +223,7 @@ func (fs *FeedService) AddFeed(url string) (*database.Feed, error) {
 		return nil, fmt.Errorf("failed to fetch feed: %w", err)
 	}
 
-	now := time.Now()
-	feed := &database.Feed{
-		Title:                 feedData.Title,
-		URL:                   url,
-		Description:           feedData.Description,
-		CreatedAt:             now,
-		UpdatedAt:             now,
-		LastFetch:             now,
-		LastChecked:           now,
-		LastHadNewContent:     now,
-		AverageUpdateInterval: 0, // Will be calculated after first few updates
-	}
-
+	feed := newFeed(url, feedData)
 	if err := fs.db.AddFeed(feed); err != nil {
 		return nil, fmt.Errorf("failed to insert feed: %w", err)
 	}
@@ -289,15 +297,7 @@ func (fs *FeedService) addFeedForUserInternal(ctx context.Context, userID int, i
 			return nil, err
 		}
 
-		feed := &database.Feed{
-			Title:       feedData.Title,
-			URL:         feedURL,
-			Description: feedData.Description,
-			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
-			LastFetch:   time.Now(),
-		}
-
+		feed := newFeed(feedURL, feedData)
 		if err := fs.db.AddFeed(feed); err != nil {
 			return nil, fmt.Errorf("%w: failed to insert feed: %v", ErrDatabaseError, err)
 		}

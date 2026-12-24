@@ -1661,3 +1661,52 @@ func TestRefreshUserFeedsDatabaseError(t *testing.T) {
 		t.Error("expected an error when the user's feeds cannot be loaded")
 	}
 }
+
+// TestAddedFeedDates verifies that both ways of creating a feed record when it
+// was checked, and that it had content only if it arrived with articles.
+func TestAddedFeedDates(t *testing.T) {
+	const item = `<item><title>Test Article</title><link>https://example.com/1</link></item>`
+	for name, items := range map[string]string{"with articles": item, "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/rss+xml")
+				_, _ = w.Write([]byte(`<rss version="2.0"><channel><title>Test Feed</title>` + items + `</channel></rss>`))
+			}))
+			defer mockServer.Close()
+
+			db := setupTestDB(t)
+			defer func() { _ = db.Close() }()
+			user := &database.User{GoogleID: "test-dates", Email: "test-dates@example.com", Name: "Test User"}
+			if err := db.CreateUser(user); err != nil {
+				t.Fatalf("CreateUser: %v", err)
+			}
+			fs := NewFeedService(db, nil)
+			fs.SetHTTPClient(&redirectingMockClient{server: mockServer})
+
+			start := time.Now()
+			added, err := fs.AddFeed("https://example.com/a.xml")
+			if err != nil {
+				t.Fatalf("AddFeed: %v", err)
+			}
+			addedForUser, err := fs.AddFeedForUser(user.ID, "https://example.com/b.xml")
+			if err != nil {
+				t.Fatalf("AddFeedForUser: %v", err)
+			}
+
+			for _, feed := range []*database.Feed{added, addedForUser} {
+				stored, err := db.GetFeedByURL(feed.URL)
+				if err != nil || stored == nil {
+					t.Fatalf("GetFeedByURL(%s) = %v, %v", feed.URL, stored, err)
+				}
+				for _, f := range []*database.Feed{feed, stored} {
+					if f.LastChecked.Before(start) || f.LastFetch.Before(start) {
+						t.Errorf("%s: LastChecked %v, LastFetch %v, want after %v", f.URL, f.LastChecked, f.LastFetch, start)
+					}
+					if hadContent := !f.LastHadNewContent.Before(start); hadContent != (items != "") {
+						t.Errorf("%s: LastHadNewContent = %v with items %q", f.URL, f.LastHadNewContent, items)
+					}
+				}
+			}
+		})
+	}
+}
