@@ -267,6 +267,7 @@ struct ArticleListView: View {
     private func row(for article: Article) -> some View {
         if let selectedArticleID {
             ArticleRow(article: article)
+                .hidesRowFocusRing()
                 .tag(article.id)
                 .selectedRowBackground(isSelected: selectedArticleID.wrappedValue == article.id)
         } else {
@@ -482,10 +483,17 @@ private struct ArticleRow: View {
     private let titleFont = Font.headline
     private let previewFont = Font.subheadline
     private let metaFont = Font.subheadline
+    // These turn white on the Mac's solid selection highlight.
+    private let primaryText = Color.primary
+    private let secondaryText = Color.secondary
     #else
     private let titleFont = Font.subheadline
     private let previewFont = Font.footnote
     private let metaFont = Font.caption
+    // `.primary` and `.secondary` turn white in a selected row that has
+    // keyboard focus, which is unreadable on `selectedRowBackground`.
+    private let primaryText = Color(.label)
+    private let secondaryText = Color(.label).opacity(0.55)
     #endif
 
     var body: some View {
@@ -517,18 +525,18 @@ private struct ArticleRow: View {
                     }
                 }
                 .font(metaFont)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(secondaryText)
 
                 Text(article.title)
                     .font(titleFont)
                     .fontWeight(article.isRead ? .regular : .semibold)
-                    .foregroundStyle(article.isRead ? .secondary : .primary)
+                    .foregroundStyle(article.isRead ? secondaryText : primaryText)
                     .lineLimit(2)
 
                 if !preview.isEmpty {
                     Text(preview)
                         .font(previewFont)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(secondaryText)
                         .lineLimit(2)
                 }
             }

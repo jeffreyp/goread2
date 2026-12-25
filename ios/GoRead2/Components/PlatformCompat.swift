@@ -186,6 +186,18 @@ extension View {
         #endif
     }
 
+    /// Hides the accent-colored frame iPadOS draws around a list row that has
+    /// keyboard focus, which a tap gives it while a hardware keyboard is
+    /// attached. For rows whose selected background already marks them.
+    @ViewBuilder
+    func hidesRowFocusRing() -> some View {
+        #if os(iOS)
+        background(RowFocusRingRemover().accessibilityHidden(true))
+        #else
+        self
+        #endif
+    }
+
     /// Opaque sidebar background. The system sidebar list style is
     /// translucent, so on iPad the content column's selected-article
     /// highlight bleeds through in landscape. Mac sidebars are expected to
@@ -200,6 +212,29 @@ extension View {
         #endif
     }
 }
+
+#if os(iOS)
+/// Clears the focus effect of the list cell it sits in. SwiftUI's
+/// `focusEffectDisabled()` does not reach a list's cells.
+private struct RowFocusRingRemover: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = FinderView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    private final class FinderView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var ancestor = superview
+            while let view = ancestor, !(view is UICollectionViewCell) { ancestor = view.superview }
+            ancestor?.focusEffect = nil
+        }
+    }
+}
+#endif
 
 /// Toolbar placement for the reader's article navigation controls: the
 /// bottom bar on iOS, the window toolbar on macOS, which has no bottom bar.
