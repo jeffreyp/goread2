@@ -8,6 +8,14 @@ struct GoRead2App: App {
     /// in Settings has to move the same object the window is observing.
     @StateObject private var authManager = AuthManager()
 
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    #else
+    init() {
+        BadgeRefresh.start()
+    }
+    #endif
+
     var body: some Scene {
         mainWindow
 
@@ -43,6 +51,12 @@ struct GoRead2App: App {
             ContentView()
                 .environmentObject(authManager)
                 .appearancePreferences()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background { BadgeRefresh.schedule() }
+        }
+        .backgroundTask(.appRefresh(BadgeRefresh.taskIdentifier)) {
+            await BadgeRefresh.handleTask()
         }
     }
     #endif

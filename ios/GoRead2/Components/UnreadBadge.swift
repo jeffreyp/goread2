@@ -9,7 +9,8 @@ import AppKit
 /// the Dock on macOS.
 ///
 /// `FeedListViewModel` reports every change to its counts here, so the badge
-/// matches the sidebar and moves at the same moments. A failed request
+/// matches the sidebar and moves at the same moments. `BadgeRefresh` updates
+/// it while the app is in the background. A failed request
 /// changes no counts, which leaves the last badge in place while offline.
 ///
 /// The badge belongs to the signed-in account. `deactivate()` clears it and
@@ -21,6 +22,8 @@ final class UnreadBadge {
 
     private var isActive = false
     private var count = 0
+    /// When the count was last reported.
+    private(set) var updatedAt = Date.distantPast
     #if os(iOS)
     private var hasRequestedAuthorization = false
     #endif
@@ -38,6 +41,7 @@ final class UnreadBadge {
     func update(_ count: Int) {
         guard isActive else { return }
         self.count = count
+        updatedAt = Date()
         apply()
         #if os(iOS)
         if count > 0 { requestAuthorizationIfNeeded() }

@@ -80,7 +80,7 @@ xcodebuild -project ios/GoRead2.xcodeproj -scheme GoRead2 \
 
 The Mac build is a native AppKit-backed SwiftUI app, not Mac Catalyst and not the iPad build running on Apple silicon: `SUPPORTS_MACCATALYST` and `SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD` are both `NO`.
 
-`ios/GoRead2/GoRead2-macOS.entitlements` applies to the macOS SDK only and enables the App Sandbox, outgoing network access, and read/write access to user-selected files for OPML import and export. The hardened runtime is on for both configurations. The shared `Info.plist` registers the `goread2://` URL scheme for the OAuth callback on every platform, and the UIKit-only `INFOPLIST_KEY_UI*` settings are scoped to the iOS SDKs so they stay out of the Mac bundle.
+`ios/GoRead2/GoRead2-macOS.entitlements` applies to the macOS SDK only and enables the App Sandbox, outgoing network access, and read/write access to user-selected files for OPML import and export. The hardened runtime is on for both configurations. The shared `Info.plist` registers the `goread2://` URL scheme for the OAuth callback on every platform, and the UIKit-only `INFOPLIST_KEY_UI*` settings are scoped to the iOS SDKs so they stay out of the Mac bundle. The keys behind the iOS background refresh, `BGTaskSchedulerPermittedIdentifiers` and `UIBackgroundModes`, are in the shared file because they are arrays, and macOS ignores them.
 
 ## Platform Differences
 
@@ -151,7 +151,9 @@ The same article can be loaded under both tabs. `ArticleListViewModel` broadcast
 
 The icon is the feed's initial on a color picked from its ID (`ios/GoRead2/Components/FeedIcon.swift`). The apps do not request favicons, which would tell each site who subscribes to it.
 
-The app icon carries the account's total unread count, the same number as the All Articles row (`ios/GoRead2/Components/UnreadBadge.swift`). It changes whenever the feed list's counts do, disappears at zero, and is cleared on signing out or deleting the account. Offline, it keeps the last known count. The app does not update it in the background, so articles that arrive or are read elsewhere count only once the app is opened. iOS and iPadOS ask for permission to show badges the first time there is something unread. After a refusal the app does not ask again, and the choice can be changed in the system's notification settings. macOS needs no permission.
+The app icon carries the account's total unread count, the same number as the All Articles row (`ios/GoRead2/Components/UnreadBadge.swift`). It changes whenever the feed list's counts do, disappears at zero, and is cleared on signing out or deleting the account. Offline, it keeps the last known count. iOS and iPadOS ask for permission to show badges the first time there is something unread. After a refusal the app does not ask again, and the choice can be changed in the system's notification settings. macOS needs no permission.
+
+`ios/GoRead2/Components/BadgeRefresh.swift` updates the badge while the app is in the background, at most every 2 hours. That matches how often the server fetches feeds, and counting unread articles is the server's most expensive query. On iOS and iPadOS the system decides when to wake the app, based on how it is used, battery, and network, so checks can be hours apart. They stop while badges or Background App Refresh are off, and after the app is force-quit, until it is next opened. On macOS the app checks while it is running, unless the count changed within the last 2 hours.
 
 An import from the feed list, the settings screen, or the Mac File menu posts `OPMLTransfer.didImport`, and the feed list reloads on it.
 

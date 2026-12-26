@@ -50,6 +50,7 @@ final class FeedListViewModel: ObservableObject {
     private let connectivity: ConnectivityMonitor
     private var connectivityObserver: AnyCancellable?
     private var importObserver: AnyCancellable?
+    private var badgeObserver: AnyCancellable?
     /// True while `loadIfNeeded` is running.
     private var isLoadingFirst = false
     /// Off while the initializer fills in the cached data, which needs no
@@ -79,6 +80,11 @@ final class FeedListViewModel: ObservableObject {
         importObserver = NotificationCenter.default.publisher(for: OPMLTransfer.didImport)
             .sink { [weak self] _ in
                 Task { await self?.load() }
+            }
+        badgeObserver = NotificationCenter.default.publisher(for: BadgeRefresh.didFetch)
+            .sink { [weak self] notification in
+                guard let counts = notification.object as? [Int: Int] else { return }
+                self?.unreadCounts = counts
             }
     }
 
