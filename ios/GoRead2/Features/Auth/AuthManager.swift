@@ -12,7 +12,15 @@ final class AuthManager: ObservableObject {
         case signedIn
     }
 
-    @Published private(set) var state: SessionState = .checking
+    @Published private(set) var state: SessionState = .checking {
+        didSet {
+            switch state {
+            case .checking: break
+            case .signedIn: UnreadBadge.shared.activate()
+            case .signedOut: UnreadBadge.shared.deactivate()
+            }
+        }
+    }
     @Published var errorMessage: String?
     /// Confirmation shown on the login screen, e.g. after account deletion.
     @Published var noticeMessage: String?

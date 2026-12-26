@@ -93,6 +93,7 @@ Shared views carry an `#if os(...)` branch only where platform behaviour genuine
 | Root layout | Three-pane split on iPad, Today and Feeds tabs on iPhone | Always the three-pane split |
 | Window size | Managed by the system | Opens at 1200x800, floor 720x480, with column minimums of 180pt (sidebar) and 260pt (article list) |
 | Refresh | Pull-to-refresh, or the `r` key on iPad | The `r` key, ⌘R, or File > Refresh Feeds |
+| Unread badge | Home Screen icon, once the user allows it | Dock icon, while the app is running |
 | Settings | Sheet raised from the feed list toolbar | `Settings` scene in the app menu, under the standard ⌘, shortcut |
 | Menu bar | None | File and View commands, described below |
 | External links | In-app `SFSafariViewController` sheet | Default browser |
@@ -149,6 +150,8 @@ The same article can be loaded under both tabs. `ArticleListViewModel` broadcast
 `ios/GoRead2/Features/FeedList/FeedListView.swift` draws the subscriptions as the iPhone's Feeds tab and as the sidebar on iPad and Mac. Each row shows an icon, the title, when the feed last had new articles, and its unread count. The time comes from `last_had_new_content`, so it says when articles arrived rather than when the server last checked, and it is left out when the server has none recorded.
 
 The icon is the feed's initial on a color picked from its ID (`ios/GoRead2/Components/FeedIcon.swift`). The apps do not request favicons, which would tell each site who subscribes to it.
+
+The app icon carries the account's total unread count, the same number as the All Articles row (`ios/GoRead2/Components/UnreadBadge.swift`). It changes whenever the feed list's counts do, disappears at zero, and is cleared on signing out or deleting the account. Offline, it keeps the last known count. The app does not update it in the background, so articles that arrive or are read elsewhere count only once the app is opened. iOS and iPadOS ask for permission to show badges the first time there is something unread. After a refusal the app does not ask again, and the choice can be changed in the system's notification settings. macOS needs no permission.
 
 An import from the feed list, the settings screen, or the Mac File menu posts `OPMLTransfer.didImport`, and the feed list reloads on it.
 

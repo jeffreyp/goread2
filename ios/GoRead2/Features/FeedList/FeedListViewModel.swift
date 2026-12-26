@@ -17,7 +17,10 @@ final class FeedListViewModel: ObservableObject {
         didSet { saveToCache() }
     }
     @Published private(set) var unreadCounts: [Int: Int] = [:] {
-        didSet { saveToCache() }
+        didSet {
+            saveToCache()
+            UnreadBadge.shared.update(totalUnread)
+        }
     }
     /// True once the first load from the server has completed, successfully
     /// or not.
