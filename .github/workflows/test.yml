@@ -119,7 +119,7 @@ jobs:
       # golangci-lint-action@v6 hard-refuses golangci-lint v2 ("you must
       # update to golangci-lint-action v7"). Using v9.3.0 (latest as of this
       # writing) rather than the bare-minimum v7, pinned to commit SHA.
-      uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
       with:
         # Pinned explicitly rather than "latest": that resolved to v1.64.8,
         # which is built with go1.24 and refuses to lint code targeting a
@@ -130,7 +130,7 @@ jobs:
         args: --timeout=5m
 
     - name: golangci-lint (devlogin build tag)
-      uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
       with:
         version: v2.12.2
         args: --timeout=5m --build-tags devlogin ./internal/handlers/...
