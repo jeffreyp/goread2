@@ -9,7 +9,7 @@ import SwiftUI
 /// article lists, and resync with the server on returning to the app, on
 /// pull-to-refresh, and after Mark All Read.
 struct TabRootView: View {
-    private enum Tab {
+    private enum Tab: String {
         case today
         case feeds
         case starred
@@ -21,7 +21,13 @@ struct TabRootView: View {
     @StateObject private var todayViewModel = ArticleListViewModel(selection: .all)
     @StateObject private var starredViewModel = ArticleListViewModel(selection: .starred)
     @StateObject private var searchViewModel = ArticleListViewModel(selection: .search)
-    @State private var tab = Tab.today
+    @State private var tab = Tab(rawValue: LastPlace.shared.restoredTab ?? "") ?? .today
+    @State private var todayPath: [Article] = []
+    @State private var starredPath: [Article] = []
+    /// A `FeedSelection`, then an `Article`.
+    @State private var feedsPath = NavigationPath()
+    /// The list of the feed reopened at launch, until the user leaves it.
+    @State private var reopenedFeed: ArticleListViewModel?
     /// The subscriptions Today's articles were loaded for, or nil before
     /// the feed list's first load.
     @State private var knownFeedIDs: Set<Int>?
@@ -29,15 +35,15 @@ struct TabRootView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack { today }
+            NavigationStack(path: $todayPath) { today }
                 .tabItem { Label("Today", systemImage: "house") }
                 .tag(Tab.today)
 
-            NavigationStack { feeds }
+            NavigationStack(path: $feedsPath) { feeds }
                 .tabItem { Label("Feeds", systemImage: "list.bullet") }
                 .tag(Tab.feeds)
 
-            NavigationStack { articleList(for: .starred, viewModel: starredViewModel) }
+            NavigationStack(path: $starredPath) { articleList(for: .starred, viewModel: starredViewModel) }
                 .tabItem { Label("Starred", systemImage: "star") }
                 .tag(Tab.starred)
 
@@ -48,6 +54,15 @@ struct TabRootView: View {
             .tabItem { Label("Search", systemImage: "magnifyingglass") }
             .tag(Tab.search)
         }
+        .onAppear { reopenLastPlace() }
+        .onChange(of: tab) { LastPlace.shared.setTab($0.rawValue) }
+        .onChange(of: todayPath.isEmpty) { isEmpty in
+            if isEmpty { LastPlace.shared.setOpenArticle(nil, in: FeedSelection.all.apiFeedID) }
+        }
+        .onChange(of: starredPath.isEmpty) { isEmpty in
+            if isEmpty { LastPlace.shared.setOpenArticle(nil, in: FeedSelection.starred.apiFeedID) }
+        }
+        .onChange(of: feedsPath.count) { feedsPathChanged(depth: $0) }
         .task {
             feedViewModel.onSessionExpired = { authManager.sessionExpired() }
             // Makes the first feed's articles visible without an extra tap.
@@ -62,6 +77,7 @@ struct TabRootView: View {
             if hasNoFeeds { tab = .feeds }
         }
         .onChange(of: scenePhase) { phase in
+            if phase != .active { LastPlace.shared.save() }
             // Picks up reads made on other devices and corrects any drift in
             // the locally adjusted counts.
             guard phase == .active, feedViewModel.hasLoaded else { return }
@@ -89,8 +105,32 @@ struct TabRootView: View {
     private var feeds: some View {
         FeedListView(viewModel: feedViewModel)
             .navigationDestination(for: FeedSelection.self) { selection in
-                articleList(for: selection)
+                articleList(for: selection, viewModel: reopenedFeed?.selection == selection ? reopenedFeed : nil)
+                    .onAppear { LastPlace.shared.setList(selection.apiFeedID) }
             }
+    }
+
+    /// Puts back the screens that were open when the app was last used. The
+    /// tab is already right.
+    private func reopenLastPlace() {
+        if let article = todayViewModel.articleToReopen { todayPath = [article] }
+        if let article = starredViewModel.articleToReopen { starredPath = [article] }
+        guard feedsPath.isEmpty,
+              let list = LastPlace.shared.restoredList,
+              let feed = feedViewModel.feeds.first(where: { String($0.id) == list }) else { return }
+        let viewModel = ArticleListViewModel(selection: .feed(feed))
+        reopenedFeed = viewModel
+        feedsPath.append(FeedSelection.feed(feed))
+        if let article = viewModel.articleToReopen { feedsPath.append(article) }
+    }
+
+    private func feedsPathChanged(depth: Int) {
+        guard let list = LastPlace.shared.openList else { return }
+        if depth < 2 { LastPlace.shared.setOpenArticle(nil, in: list) }
+        if depth < 1 {
+            LastPlace.shared.setList(nil)
+            reopenedFeed = nil
+        }
     }
 
     private func articleList(for selection: FeedSelection,

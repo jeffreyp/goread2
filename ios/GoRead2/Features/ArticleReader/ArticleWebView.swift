@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import WebKit
 
@@ -8,6 +9,10 @@ import WebKit
 /// swipe, +1 for a left swipe) through `onSwipe` so the reader can move
 /// between articles. Swipe navigation is an iOS gesture; on macOS the same
 /// moves are keyboard and menu commands.
+///
+/// iOS ends the web view's separate process freely while the app is in the
+/// background, and the whole app after that. Either way the page comes back
+/// at the point in the text where the user left it.
 struct ArticleWebView: PlatformViewRepresentable {
     let article: Article
     /// True while the article's full content is empty but still expected to
@@ -40,6 +45,9 @@ struct ArticleWebView: PlatformViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
+        #if os(iOS)
+        context.coordinator.followScrolling(of: webView)
+        #endif
         // A transparent web view lets the SwiftUI window background show
         // through, avoiding a white flash in Dark Mode while HTML loads.
         #if os(iOS)
@@ -83,14 +91,20 @@ struct ArticleWebView: PlatformViewRepresentable {
         guard context.coordinator.loadedPage != state else { return }
         let isSameArticle = context.coordinator.loadedPage?.articleID == article.id
         context.coordinator.loadedPage = state
+        #if os(iOS)
+        if !isSameArticle { context.coordinator.pendingOffset = nil }
+        if state.hasContent, let offset = LastPlace.shared.takeReaderOffset(articleID: article.id) {
+            context.coordinator.pendingOffset = offset
+        }
+        #endif
         // The article URL as base resolves relative image and link paths in
         // feed content.
-        context.coordinator.pageNavigation = webView.loadHTMLString(
-            Self.page(for: article,
-                      showsContentPlaceholder: showsContentPlaceholder,
-                      showsImages: showsImages,
-                      style: style),
-            baseURL: URL(string: article.url))
+        context.coordinator.load(Self.page(for: article,
+                                           showsContentPlaceholder: showsContentPlaceholder,
+                                           showsImages: showsImages,
+                                           style: style),
+                                 baseURL: URL(string: article.url),
+                                 in: webView)
         #if os(iOS)
         if !isSameArticle {
             webView.scrollView.setContentOffset(.zero, animated: false)
@@ -129,9 +143,50 @@ struct ArticleWebView: PlatformViewRepresentable {
         /// it finishes or fails. While it is set, main-frame navigations are
         /// treated as that load; afterwards none are allowed.
         var pageNavigation: WKNavigation?
+        private var page: (html: String, baseURL: URL?)?
+        /// Reloads left for this page after its process ends, so that one
+        /// which crashes the process every time is given up on.
+        private var reloadsLeft = 0
+
+        #if os(iOS)
+        /// Where to scroll once the page loading now is long enough, until
+        /// it has settled there or the user scrolls.
+        var pendingOffset: CGFloat?
+        private var hasCommitted = false
+        /// Where the page was when the app last left the foreground. The
+        /// scroll view's own position does not survive the process.
+        private var lastOffset: CGFloat?
+        private var resignObserver: AnyCancellable?
+        private var sizeObserver: NSKeyValueObservation?
+        #endif
 
         init(onLinkTap: @escaping (URL) -> Void) {
             self.onLinkTap = onLinkTap
+        }
+
+        func load(_ html: String, baseURL: URL?, in webView: WKWebView) {
+            page = (html, baseURL)
+            reloadsLeft = 3
+            startLoading(in: webView)
+        }
+
+        private func startLoading(in webView: WKWebView) {
+            guard let page else { return }
+            #if os(iOS)
+            hasCommitted = false
+            #endif
+            pageNavigation = webView.loadHTMLString(page.html, baseURL: page.baseURL)
+        }
+
+        /// The process that draws the page has gone, which leaves the view
+        /// blank until the page loads again.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            guard reloadsLeft > 0 else { return }
+            reloadsLeft -= 1
+            #if os(iOS)
+            pendingOffset = lastOffset
+            #endif
+            startLoading(in: webView)
         }
 
         /// Replaces the page's custom properties. The app may run script in
@@ -166,6 +221,9 @@ struct ArticleWebView: PlatformViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             // Covers a change made while the page was loading.
             applyStyle(to: webView)
+            #if os(iOS)
+            if navigation === pageNavigation { settlePendingOffset(of: webView.scrollView) }
+            #endif
             endPageNavigation(navigation)
         }
 
@@ -178,6 +236,65 @@ struct ArticleWebView: PlatformViewRepresentable {
                      withError error: Error) {
             endPageNavigation(navigation)
         }
+
+        #if os(iOS)
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            hasCommitted = navigation === pageNavigation
+        }
+
+        // MARK: Scroll position
+
+        /// Records the position whenever the app leaves the foreground, and
+        /// watches the page grow while there is a position to return to.
+        func followScrolling(of webView: WKWebView) {
+            resignObserver = NotificationCenter.default
+                .publisher(for: UIApplication.willResignActiveNotification)
+                .sink { [weak self, weak webView] _ in
+                    guard let self, let webView else { return }
+                    self.recordOffset(of: webView.scrollView)
+                }
+            webView.scrollView.panGestureRecognizer.addTarget(self, action: #selector(didPan))
+            sizeObserver = webView.scrollView.observe(\.contentSize) { [weak self] scrollView, _ in
+                MainActor.assumeIsolated { self?.applyPendingOffset(to: scrollView) }
+            }
+        }
+
+        private func recordOffset(of scrollView: UIScrollView) {
+            guard let loadedPage, loadedPage.hasContent, pendingOffset == nil else { return }
+            let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+            lastOffset = offset
+            reloadsLeft = 3
+            LastPlace.shared.setReaderOffset(offset, articleID: loadedPage.articleID)
+            LastPlace.shared.save()
+        }
+
+        @objc private func didPan() {
+            pendingOffset = nil
+        }
+
+        /// Runs as the page grows, so that it is in place as soon as there is
+        /// enough text, and holds it there while images load.
+        private func applyPendingOffset(to scrollView: UIScrollView) {
+            guard hasCommitted, let offset = pendingOffset, offset > 0 else { return }
+            let insets = scrollView.adjustedContentInset
+            let end = scrollView.contentSize.height + insets.bottom - scrollView.bounds.height
+            guard offset - insets.top <= end + 1 else { return }
+            scrollView.contentOffset.y = offset - insets.top
+        }
+
+        /// The scroll view learns the page's final height only some time
+        /// after the page reports that it has loaded.
+        private func settlePendingOffset(of scrollView: UIScrollView) {
+            applyPendingOffset(to: scrollView)
+            let navigation = pageNavigation
+            Task { @MainActor [weak self, weak scrollView] in
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, let scrollView, self.pageNavigation == nil || self.pageNavigation === navigation else { return }
+                self.applyPendingOffset(to: scrollView)
+                self.pendingOffset = nil
+            }
+        }
+        #endif
 
         /// A superseded load reports its cancellation here too; only the
         /// latest load's completion closes the window.

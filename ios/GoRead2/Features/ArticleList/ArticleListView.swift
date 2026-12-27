@@ -34,6 +34,8 @@ struct ArticleListView: View {
     @State private var showMarkAllReadConfirmation = false
     /// Where the visible part of the list starts, in global coordinates.
     @State private var listTop: CGFloat = 0
+    /// True while a launch scrolls the list to where the user left it.
+    @State private var isReturningToPlace = false
     @AppStorage(PreferenceKey.accent) private var accent = AccentChoice.blue
     @AppStorage(PreferenceKey.marksReadOnScroll) private var marksReadOnScroll = false
     @Environment(\.scenePhase) private var scenePhase
@@ -55,7 +57,10 @@ struct ArticleListView: View {
         // Outside the states above, so the control stays put while a filter
         // loads and is there to switch back from an empty list.
         .safeAreaInset(edge: .top, spacing: 0) {
-            if selection.isStream { filterBar }
+            Group {
+                if selection.isStream { filterBar } else { Color.clear.frame(height: 0) }
+            }
+            .background { listTopReader }
         }
         .navigationTitle(title ?? selection.title)
         .inlineNavigationTitle()
@@ -103,7 +108,7 @@ struct ArticleListView: View {
                 viewModel.removeUnstarred()
                 return
             }
-            await viewModel.load()
+            await viewModel.loadFirstIfNeeded()
             // On iPad, pre-select the first unread article so the reader
             // pane isn't empty on launch, matching Mail/News-style split
             // views. iPhone has no selectedArticleID binding, and an
@@ -129,13 +134,14 @@ struct ArticleListView: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
         .background(.bar)
-        .background {
-            GeometryReader { proxy in
-                let bottom = proxy.frame(in: .global).maxY
-                Color.clear
-                    .onAppear { listTop = bottom }
-                    .onChange(of: bottom) { listTop = $0 }
-            }
+    }
+
+    private var listTopReader: some View {
+        GeometryReader { proxy in
+            let bottom = proxy.frame(in: .global).maxY
+            Color.clear
+                .onAppear { listTop = bottom }
+                .onChange(of: bottom) { listTop = $0 }
         }
     }
 
@@ -187,6 +193,16 @@ struct ArticleListView: View {
                 }
             }
             .refreshable { await refresh() }
+            .animation(.default, value: viewModel.hasNewArticles)
+            .onAppear {
+                guard let top = viewModel.takeTopArticleID() else { return }
+                isReturningToPlace = true
+                proxy.scrollTo(top, anchor: .top)
+                Task {
+                    try? await Task.sleep(for: .seconds(0.5))
+                    isReturningToPlace = false
+                }
+            }
         }
     }
 
@@ -201,6 +217,7 @@ struct ArticleListView: View {
         #endif
         .shadow(radius: 4, y: 2)
         .padding(.top, 8)
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     private func refresh() async {
@@ -216,12 +233,17 @@ struct ArticleListView: View {
         ForEach(viewModel.articles) { article in
             row(for: article)
                 .background {
-                    if marksReadOnScroll, selection.isStream {
-                        ScrolledPastReporter(listTop: listTop) {
+                    ScrolledPastReporter(listTop: listTop) { isPast in
+                        viewModel.rowMoved(article.id, isOnScreen: !isPast)
+                    } onScrolledPast: {
+                        // Only the user's scrolling counts: not the return to
+                        // a place, nor the layouts iOS tries in the background.
+                        if marksReadOnScroll, selection.isStream, scenePhase == .active, !isReturningToPlace {
                             viewModel.markReadThrough(article.id)
                         }
                     }
                 }
+                .onDisappear { viewModel.rowDisappeared(article.id) }
                 .swipeActions(edge: .leading) {
                     Button {
                         Task { await viewModel.toggleStar(article) }
@@ -403,6 +425,8 @@ struct ArticleListScreen: View {
                         })
             .navigationDestination(for: Article.self) { article in
                 ArticleReaderScreen(viewModel: viewModel, articleID: article.id)
+                    // A launch can open here, before the list appears.
+                    .onAppear { viewModel.onUnreadCountChange = onUnreadCountChange }
             }
             .onAppear {
                 viewModel.onUnreadCountChange = onUnreadCountChange
@@ -451,17 +475,22 @@ private struct ArticleSearchModifier: ViewModifier {
     }
 }
 
-/// Calls `action` when the row it sits behind scrolls off the top of the
-/// list, under the filter bar.
+/// Reports whether the row it sits behind is off the top of the list, under
+/// the filter bar: when the row appears and on each change. `onScrolledPast`
+/// is called only when it moves there.
 private struct ScrolledPastReporter: View {
     let listTop: CGFloat
-    let action: () -> Void
+    let onChange: (_ isPast: Bool) -> Void
+    let onScrolledPast: () -> Void
 
     var body: some View {
         GeometryReader { proxy in
+            let isPast = proxy.frame(in: .global).maxY < listTop
             Color.clear
-                .onChange(of: proxy.frame(in: .global).maxY < listTop) { isPast in
-                    if isPast { action() }
+                .onAppear { onChange(isPast) }
+                .onChange(of: isPast) { isPast in
+                    onChange(isPast)
+                    if isPast { onScrolledPast() }
                 }
         }
     }
@@ -515,9 +544,13 @@ private struct ArticleRow: View {
                         Text("·")
                             .accessibilityHidden(true)
                     }
-                    Text(article.publishedAt, format: .relative(presentation: .named))
-                        .lineLimit(1)
-                        .layoutPriority(1)
+                    // Keeps the age right while the list stays open, and
+                    // corrects it on returning to the app.
+                    TimelineView(.everyMinute) { _ in
+                        Text(article.publishedAt.formatted(.relative(presentation: .named)))
+                            .lineLimit(1)
+                    }
+                    .layoutPriority(1)
                     if article.isStarred {
                         Image(systemName: "star.fill")
                             .foregroundStyle(.yellow)

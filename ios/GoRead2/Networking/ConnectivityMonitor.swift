@@ -15,15 +15,33 @@ final class ConnectivityMonitor: ObservableObject {
     @Published private(set) var isOffline = false
 
     private let monitor = NWPathMonitor()
+    private var pendingLoss: Task<Void, Never>?
+    /// How long the path must be missing before the app goes offline.
+    /// Returning from the background, or moving between Wi-Fi and cellular,
+    /// loses it for a moment, and the screens should not react to that.
+    private static let lossDelay: Duration = .seconds(1.5)
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             let isOffline = path.status != .satisfied
             Task { @MainActor [weak self] in
-                guard let self, self.isOffline != isOffline else { return }
-                self.isOffline = isOffline
+                self?.pathChanged(isOffline: isOffline)
             }
         }
         monitor.start(queue: DispatchQueue(label: "org.jeffreypratt.goread2.connectivity", qos: .utility))
+    }
+
+    private func pathChanged(isOffline: Bool) {
+        pendingLoss?.cancel()
+        pendingLoss = nil
+        guard isOffline != self.isOffline else { return }
+        guard isOffline else {
+            self.isOffline = false
+            return
+        }
+        pendingLoss = Task {
+            guard (try? await Task.sleep(for: Self.lossDelay)) != nil else { return }
+            self.isOffline = true
+        }
     }
 }

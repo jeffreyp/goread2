@@ -51,6 +51,8 @@ final class FeedListViewModel: ObservableObject {
     private var connectivityObserver: AnyCancellable?
     private var importObserver: AnyCancellable?
     private var badgeObserver: AnyCancellable?
+    /// The number of local changes to the counts so far.
+    private var adjustmentCount = 0
     /// True while `loadIfNeeded` is running.
     private var isLoadingFirst = false
     /// Off while the initializer fills in the cached data, which needs no
@@ -153,19 +155,27 @@ final class FeedListViewModel: ObservableObject {
             lostConnection = false
         } catch {
             loadFailed = !(error is CancellationError)
-            handle(error)
+            // A cached list has a banner saying that it could not be
+            // refreshed.
+            handle(error, isQuiet: isShowingCachedData)
         }
         hasLoaded = true
     }
 
-    /// Refreshes only the unread counts. Used when the list reappears, e.g.
-    /// after reading articles on a pushed screen.
+    /// Refreshes only the unread counts, on returning to the app and after
+    /// other changes. The user did not ask for it, so a failure leaves the
+    /// counts as they are and shows nothing.
     func refreshUnreadCounts() async {
+        let adjustments = adjustmentCount
         do {
-            unreadCounts = try await client.getUnreadCounts()
+            let counts = try await client.getUnreadCounts()
             lostConnection = false
+            // The answer may not include articles read while it was on its
+            // way; showing it would move the badges up and back down.
+            guard adjustmentCount == adjustments else { return }
+            unreadCounts = counts
         } catch {
-            handle(error)
+            handle(error, isQuiet: true)
         }
     }
 
@@ -173,6 +183,7 @@ final class FeedListViewModel: ObservableObject {
     /// feed's count locally, so opening an article does not cost a request.
     /// Counts never drop below zero; the next refresh corrects any drift.
     func adjustUnreadCount(feedID: Int, by delta: Int) {
+        adjustmentCount += 1
         unreadCounts[feedID] = max(0, (unreadCounts[feedID] ?? 0) + delta)
     }
 
@@ -221,7 +232,7 @@ final class FeedListViewModel: ObservableObject {
         launchCache.saveFeedList(feeds: feeds, unreadCounts: unreadCounts, fetchedAt: fetchedAt)
     }
 
-    private func handle(_ error: Error) {
+    private func handle(_ error: Error, isQuiet: Bool = false) {
         if error is CancellationError { return }
         switch error {
         case NetworkError.unauthorized:
@@ -235,6 +246,6 @@ final class FeedListViewModel: ObservableObject {
         default:
             break
         }
-        errorMessage = error.localizedDescription
+        if !isQuiet { errorMessage = error.localizedDescription }
     }
 }

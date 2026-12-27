@@ -18,7 +18,8 @@ import UniformTypeIdentifiers
 /// sheets, panels, and dialogs those commands raise.
 struct SplitRootView: View {
     @StateObject private var feedViewModel = FeedListViewModel()
-    @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
+    @State private var columnVisibility: NavigationSplitViewVisibility =
+        LastPlace.shared.restoredSidebarShown.map { $0 ? .all : .doubleColumn } ?? .automatic
     @State private var feedSelection: FeedSelection?
     @State private var articleViewModel: ArticleListViewModel?
     @State private var selectedArticleID: Int?
@@ -71,9 +72,18 @@ struct SplitRootView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .onChange(of: feedSelection) { selection in
-            selectedArticleID = nil
-            articleViewModel = selection.map(makeArticleViewModel)
+            let viewModel = selection.map(makeArticleViewModel)
+            articleViewModel = viewModel
+            selectedArticleID = viewModel?.articleToReopen?.id
+            LastPlace.shared.setList(selection?.apiFeedID)
             if selection == .search { focusSearchField() } else { isSearchFocused = false }
+        }
+        .onChange(of: selectedArticleID) { articleID in
+            guard let feedSelection, articleID != ArticleListViewModel.endOfListID else { return }
+            LastPlace.shared.setOpenArticle(articleID, in: feedSelection.apiFeedID)
+        }
+        .onChange(of: columnVisibility) { visibility in
+            LastPlace.shared.setSidebarShown(visibility == .all ? true : visibility == .doubleColumn ? false : nil)
         }
         #if os(macOS)
         // Opening a result otherwise leaves the cursor in the search field,
@@ -88,6 +98,7 @@ struct SplitRootView: View {
         .onChange(of: feedViewModel.hasLoaded) { _ in selectAllArticlesIfNeeded() }
         .onChange(of: feedViewModel.feeds.count) { _ in selectAllArticlesIfNeeded() }
         .onChange(of: scenePhase) { phase in
+            if phase != .active { LastPlace.shared.save() }
             // Read-state changes adjust the sidebar's badges locally; resync
             // with the server on returning to the app, which also picks up
             // reads made on other devices.
@@ -146,6 +157,7 @@ struct SplitRootView: View {
 
     /// Picks the initial sidebar selection once the feed list has data, from
     /// the cache or the server:
+    /// the one selected when the app was last used, or else
     /// All Articles for an account with subscriptions (so unread articles
     /// are visible without a trip to the sidebar), or nothing for a
     /// brand-new account, forcing the sidebar open so the welcome screen's
@@ -156,7 +168,22 @@ struct SplitRootView: View {
         if feedViewModel.feeds.isEmpty {
             columnVisibility = .all
         } else {
-            feedSelection = .all
+            let selection = lastSelection
+            LastPlace.shared.restoreOnly(selection.apiFeedID)
+            feedSelection = selection
+        }
+    }
+
+    /// The sidebar row that was selected when the app was last used, or All
+    /// Articles. A search is not repeated.
+    private var lastSelection: FeedSelection {
+        switch LastPlace.shared.restoredList {
+        case FeedSelection.starred.apiFeedID:
+            return .starred
+        case let list?:
+            return feedViewModel.feeds.first { String($0.id) == list }.map(FeedSelection.feed) ?? .all
+        case nil:
+            return .all
         }
     }
 

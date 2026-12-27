@@ -89,7 +89,7 @@ struct ArticleReaderView: View {
         }
         .task(id: currentID) {
             guard let article else { return }
-            async let read: Void = viewModel.markRead(article)
+            async let read: Void = viewModel.markReadOnOpening(article)
             // The list API often omits full content; fetch it like the web
             // app does on selection.
             await viewModel.loadContent(for: article.id)
@@ -242,6 +242,7 @@ struct ArticleReaderView: View {
 /// iPhone wrapper for the pushed reader: holds the current article as local
 /// state, seeded from the tapped row.
 struct ArticleReaderScreen: View {
+    @EnvironmentObject private var authManager: AuthManager
     @ObservedObject var viewModel: ArticleListViewModel
     @State private var currentID: Int
 
@@ -254,6 +255,17 @@ struct ArticleReaderScreen: View {
         ArticleReaderView(viewModel: viewModel, currentID: $currentID)
             // The reader's own toolbar takes the bottom of the screen.
             .hidesTabBar()
+            .onAppear { recordPlace() }
+            .onChange(of: currentID) { _ in recordPlace() }
+            .task {
+                // A launch can open here, before the list has loaded.
+                viewModel.onSessionExpired = { authManager.sessionExpired() }
+                await viewModel.loadFirstIfNeeded()
+            }
+    }
+
+    private func recordPlace() {
+        LastPlace.shared.setOpenArticle(currentID, in: viewModel.selection.apiFeedID)
     }
 }
 

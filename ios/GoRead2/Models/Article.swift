@@ -36,6 +36,15 @@ struct PaginatedArticles: Decodable {
         nextCursor = (cursor?.isEmpty ?? true) ? nil : cursor
     }
 
+    /// Whether `article` would be on this page if it belonged in the list.
+    /// Pages are sorted by date, newest first, and the last one runs to the
+    /// end.
+    func covers(_ article: Article) -> Bool {
+        guard nextCursor != nil else { return true }
+        guard let last = articles.last else { return false }
+        return (article.publishedAt, article.id) >= (last.publishedAt, last.id)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case articles
         case nextCursor

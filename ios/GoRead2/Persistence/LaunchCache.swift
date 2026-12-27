@@ -5,10 +5,10 @@ import Foundation
 /// (stale-while-revalidate). Without a connection it is all the app has, and
 /// the screens stay readable from it.
 ///
-/// It holds the feed list and unread counts, the first page of every article
+/// It holds the feed list and unread counts, the first pages of every article
 /// list the user has opened (each feed and All Articles, with and without
-/// the unread-only filter), and the full content of articles the reader has
-/// fetched, up to `contentLimit` of them.
+/// the unread-only filter), the full content of articles the reader has
+/// fetched, up to `contentLimit` of them, and the user's `LastPlace`.
 ///
 /// Each part is one file under Caches, in a folder per backend host so
 /// Debug and Release builds keep separate data, like `SessionStore`. The
@@ -22,8 +22,8 @@ import Foundation
 ///
 /// List and feed reads are synchronous, so a screen can show its cached data
 /// in its first frame; those files are small. Content reads are asynchronous.
-/// Writes are encoded on the caller and written atomically on a background
-/// queue, in the order they were made.
+/// Writes are encoded and written atomically on a background queue, in the
+/// order they were made.
 @MainActor
 final class LaunchCache {
     static let shared = LaunchCache(baseURL: NetworkClient.shared.baseURL)
@@ -121,7 +121,24 @@ final class LaunchCache {
         url(for: "articles-\(feedID)-\(unreadOnly ? "unread" : "all").json")
     }
 
+    // MARK: - Last place
+
+    func loadPlace() -> LastPlace.Place? {
+        read(LastPlace.Place.self, from: url(for: "last-place.json"))
+    }
+
+    func savePlace(_ place: LastPlace.Place) {
+        write(place, to: url(for: "last-place.json"))
+    }
+
     // MARK: - Article content
+
+    /// `loadContent`, without waiting: for the article a launch reopens,
+    /// which has to be there in the first frame.
+    func loadContentNow(articleID id: Int) -> String? {
+        guard isActive else { return nil }
+        return try? String(contentsOf: contentURL(articleID: id), encoding: .utf8)
+    }
 
     /// The full content of the article with `id`, if the reader has fetched
     /// it before.
@@ -193,11 +210,12 @@ final class LaunchCache {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    private func write<T: Encodable>(_ value: T, to url: URL) {
-        guard isActive, let data = try? JSONEncoder().encode(value) else { return }
+    private func write<T: Encodable & Sendable>(_ value: T, to url: URL) {
+        guard isActive else { return }
         let directory = directory
         queue.async {
             do {
+                let data = try JSONEncoder().encode(value)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try data.write(to: url, options: .atomic)
             } catch {

@@ -6,8 +6,6 @@ struct ContentView: View {
     var body: some View {
         Group {
             switch authManager.state {
-            case .checking:
-                ProgressView()
             case .signedOut:
                 LoginView()
             case .signedIn:

@@ -6,16 +6,13 @@ import Foundation
 @MainActor
 final class AuthManager: ObservableObject {
     enum SessionState {
-        /// Before `bootstrap` has looked for a persisted session.
-        case checking
         case signedOut
         case signedIn
     }
 
-    @Published private(set) var state: SessionState = .checking {
+    @Published private(set) var state: SessionState {
         didSet {
             switch state {
-            case .checking: break
             case .signedIn: UnreadBadge.shared.activate()
             case .signedOut: UnreadBadge.shared.deactivate()
             }
@@ -33,13 +30,23 @@ final class AuthManager: ObservableObject {
         self.client = client
         // A default argument cannot reach the main actor's shared cache.
         self.launchCache = launchCache ?? .shared
+        // Decided here, not in `bootstrap`, so that the app's first frame is
+        // already the screen the user left.
+        guard client.credential != nil else {
+            state = .signedOut
+            return
+        }
+        state = .signedIn
+        self.launchCache.activate()
+        UnreadBadge.shared.activate()
+        LastPlace.shared.restore()
     }
 
-    /// Restores the persisted session on launch. A stored credential shows
+    /// Checks the persisted session on launch. A stored credential shows
     /// the signed-in screens at once, while GET /auth/me validates it and
     /// fetches the CSRF token in the background; the first screen's data
     /// loads in parallel. The screens open on the last session's data from
-    /// `LaunchCache` until that load replaces it. Mutating requests wait for
+    /// `LaunchCache` until the server answers. Mutating requests wait for
     /// the token inside `NetworkClient`.
     ///
     /// Only a 401 signs the user out. Any other failure, such as no
@@ -50,12 +57,9 @@ final class AuthManager: ObservableObject {
         guard let credential = client.credential else {
             // No session, so any cached data belongs to an earlier one.
             launchCache.deactivate()
-            state = .signedOut
             return
         }
-        client.prefetchLaunchData()
-        launchCache.activate()
-        state = .signedIn
+        client.prefetchLaunchData(articles: LastPlace.shared.launchList)
         do {
             try await client.fetchMe()
         } catch NetworkError.unauthorized {
@@ -143,6 +147,7 @@ final class AuthManager: ObservableObject {
     private func clearLocalSession() {
         client.clearSession()
         launchCache.deactivate()
+        LastPlace.shared.reset()
         state = .signedOut
     }
 }

@@ -266,17 +266,18 @@ final class NetworkClient {
     // MARK: - Launch prefetch
 
     /// Starts the requests the first screen needs (feeds, unread counts, and
-    /// the unread-only first page of All Articles, which is how that list
-    /// opens) without waiting for the launch session check. The matching
+    /// the first page of the article list it opens on, if any) without waiting for the launch session check. The matching
     /// `getFeeds`, `getUnreadCounts`, and `getArticles` calls then await
     /// these responses. A 401 surfaces through those calls as usual.
-    func prefetchLaunchData() {
-        let requests = [
+    func prefetchLaunchData(articles: (list: String, unreadOnly: Bool)?) {
+        var requests = [
             request(path: "/api/feeds", method: "GET"),
             request(path: "/api/feeds/unread-counts", method: "GET"),
-            request(path: "/api/feeds/all/articles", method: "GET",
-                    query: Self.articlesQuery(unreadOnly: true)),
         ]
+        if let articles {
+            requests.append(request(path: "/api/feeds/\(articles.list)/articles", method: "GET",
+                                    query: Self.articlesQuery(unreadOnly: articles.unreadOnly)))
+        }
         prefetchLock.lock()
         defer { prefetchLock.unlock() }
         for req in requests {

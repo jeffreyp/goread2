@@ -5,9 +5,11 @@ import Foundation
 /// over /api/feeds/:id/articles, the starred articles, or a title search; an
 /// unread-only filter; and optimistic mark-read on opening an article.
 ///
-/// Every list except a search starts from its last first page in `LaunchCache` when there
-/// is one, for its feed and filter, and writes the first page back on every
-/// change. Without a connection the cached page stays on screen with the
+/// Every list except a search starts from its first pages in `LaunchCache` when
+/// there are any, for its feed and filter, and writes them back on every
+/// change. A list that a launch reopens where the user left it (`LastPlace`)
+/// keeps its cached articles and only checks them against the server; any
+/// other is replaced by the server's list. Without a connection the cached page stays on screen with the
 /// time it was fetched, actions that need the server are disabled, and the
 /// reader shows the content of articles it has fetched before.
 @MainActor
@@ -102,11 +104,24 @@ final class ArticleListViewModel: ObservableObject {
     private var connectivityObserver: AnyCancellable?
     /// Where the next page starts, or nil after the last one.
     private(set) var nextCursor: String?
-    /// The number of leading `articles` that came with the first page, and
-    /// the cursor that followed it: what the cache holds. Later pages are
-    /// left out, so the cached cursor still continues right after them.
+    /// The number of leading `articles` that the cache holds, and the cursor
+    /// that follows them: the first page, and later ones up to
+    /// `cachedArticleLimit`, so that a launch can return to a place further
+    /// down the list.
     private var firstPageCount = 0
     private var firstPageCursor: String?
+    private static let cachedArticleLimit = 200
+    /// The place this launch returns to, until the list has appeared.
+    private var restoredPlace: LastPlace.ListPlace?
+    /// True until the first check of a list reopened where the user left it.
+    private var keepsPlace = false
+    /// The article reopened by this launch, until the reader has shown it.
+    private var reopenedArticleID: Int?
+    /// The rows on screen. Not published: nothing is drawn from it.
+    private var visibleIDs: Set<Int> = []
+    /// Articles whose state was changed here while a page was on its way,
+    /// which that page may not know about yet.
+    private var changedDuringFetch: Set<Int> = []
     /// Off while the initializer fills in the cached page, which needs no
     /// writing back.
     private var savesToCache = false
@@ -120,6 +135,7 @@ final class ArticleListViewModel: ObservableObject {
     private static let newArticleCheckInterval: TimeInterval = 15 * 60
     private var checkedForNewAt: Date?
     private var isCheckingForNew = false
+    private var isLoadingFirst = false
     /// Articles the user marked unread, which scrolling past leaves alone.
     private var keptUnread: Set<Int> = []
     /// Full-content fetches currently in flight, keyed by article ID.
@@ -142,7 +158,13 @@ final class ArticleListViewModel: ObservableObject {
         } else {
             unreadOnly = false
         }
+        if let place = LastPlace.shared.takeList(selection.apiFeedID) {
+            if selection.isStream, let filter = place.unreadOnly { unreadOnly = filter }
+            restoredPlace = place
+            keepsPlace = selection.isStream
+        }
         restoreFromCache()
+        reopenArticle()
         savesToCache = true
         connectivityObserver = self.connectivity.$isOffline
             .removeDuplicates()
@@ -168,6 +190,7 @@ final class ArticleListViewModel: ObservableObject {
             guard articles[index].isRead != changed.isRead
                     || articles[index].isStarred != changed.isStarred else { return }
             if articles[index].isRead, !changed.isRead { keptUnread.insert(changed.id) }
+            changedDuringFetch.insert(changed.id)
             articles[index].isRead = changed.isRead
             articles[index].isStarred = changed.isStarred
         case .allRead:
@@ -214,18 +237,79 @@ final class ArticleListViewModel: ObservableObject {
         broadcast(.article(articles[index]))
     }
 
-    /// Fills the list from the cached first page for the current filter,
-    /// when there is one.
+    /// Fills the list from the cached pages for the current filter, when
+    /// there are any.
     private func restoreFromCache() {
         guard selection != .search,
-              let cached = launchCache.loadArticles(for: selection, unreadOnly: unreadOnly) else { return }
-        articles = cached.articles
+              let cached = launchCache.loadArticles(for: selection, unreadOnly: unreadOnly) else {
+            keepsPlace = false
+            return
+        }
+        var cachedArticles = cached.articles
+        if unreadOnly, !keepsPlace {
+            // The server's list leaves out the articles read last time, so
+            // showing them would only make the rows jump when it arrives.
+            let unread = cachedArticles.filter { !$0.isRead }
+            if !unread.isEmpty { cachedArticles = unread }
+        }
+        articles = cachedArticles
         nextCursor = cached.nextCursor
-        firstPageCount = cached.articles.count
+        firstPageCount = cachedArticles.count
         firstPageCursor = cached.nextCursor
         fetchedAt = cached.fetchedAt
         isShowingCachedData = true
-        isPagingPaused = pausesPaging(after: cached.articles)
+        isPagingPaused = pausesPaging(after: cachedArticles)
+        if cachedArticles.isEmpty { keepsPlace = false }
+    }
+
+    // MARK: - Last place
+
+    /// The article to open at launch, with its content if that is cached, so
+    /// that the reader has it in its first frame.
+    var articleToReopen: Article? {
+        guard let id = restoredPlace?.openArticleID else { return nil }
+        return articles.first { $0.id == id }
+    }
+
+    private func reopenArticle() {
+        guard let id = articleToReopen?.id,
+              let index = articles.firstIndex(where: { $0.id == id }) else { return }
+        reopenedArticleID = id
+        if let content = launchCache.loadContentNow(articleID: id) {
+            articles[index].content = content
+        }
+    }
+
+    /// The row to scroll to when the list first appears, if this launch
+    /// returns to it.
+    func takeTopArticleID() -> Int? {
+        defer { restoredPlace?.topArticleID = nil }
+        guard let id = restoredPlace?.topArticleID,
+              articles.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
+    /// Follows which rows are on screen, to record the list's position.
+    func rowMoved(_ id: Int, isOnScreen: Bool) {
+        if isOnScreen { visibleIDs.insert(id) } else { visibleIDs.remove(id) }
+        guard selection != .search, restoredPlace?.topArticleID == nil,
+              let top = articles.first(where: { visibleIDs.contains($0.id) }) else { return }
+        LastPlace.shared.setTopArticle(top.id, in: selection.apiFeedID)
+    }
+
+    /// Leaves the position alone, since every row goes when the reader covers
+    /// the list.
+    func rowDisappeared(_ id: Int) {
+        visibleIDs.remove(id)
+    }
+
+    /// Marks an article read because the reader opened it. The one that a
+    /// launch reopens was opened before, so if it is unread the user has
+    /// marked it so.
+    func markReadOnOpening(_ article: Article) async {
+        defer { reopenedArticleID = nil }
+        guard article.id != reopenedArticleID else { return }
+        await markRead(article)
     }
 
     /// Re-enables actions when the network path returns, and replaces a
@@ -235,8 +319,13 @@ final class ArticleListViewModel: ObservableObject {
         objectWillChange.send()
         guard !isOffline else { return }
         lostConnection = false
-        if loadFailed {
-            Task { await load() }
+        Task {
+            if loadFailed {
+                if articles.isEmpty || !selection.isStream { await load() } else { await refreshInPlace() }
+            } else {
+                // One due on returning to the app may have found no network.
+                await checkForNewArticles()
+            }
         }
     }
 
@@ -345,6 +434,71 @@ final class ArticleListViewModel: ObservableObject {
         endOfListAnchorID = nil
     }
 
+    /// The list's first load. One that this launch returned the user to is
+    /// checked without moving anything; any other shows the server's list.
+    /// No-op once loaded or under way: a launch can open on the reader, with
+    /// the list behind it.
+    func loadFirstIfNeeded() async {
+        guard !hasLoaded, !isLoadingFirst else { return }
+        isLoadingFirst = true
+        defer { isLoadingFirst = false }
+        if keepsPlace { await refreshInPlace() } else { await load() }
+    }
+
+    /// Checks the articles on screen against the server's first page without
+    /// adding, removing, or moving any: read and star changes made elsewhere
+    /// are copied, and new articles wait behind the New Articles button. A
+    /// failure shows only the banner above a cached list.
+    private func refreshInPlace() async {
+        guard !isCheckingForNew else { return }
+        isCheckingForNew = true
+        defer { isCheckingForNew = false }
+        keepsPlace = false
+        let requestedFilter = unreadOnly
+        let requestedList = fetchedAt
+        changedDuringFetch = []
+        do {
+            let page = try await fetchPage()
+            // A load or a filter change replaced the list meanwhile.
+            guard unreadOnly == requestedFilter, fetchedAt == requestedList else { return }
+            checkedForNewAt = Date()
+            hasLoaded = true
+            isShowingCachedData = false
+            loadFailed = false
+            lostConnection = false
+            retryContentMissingOffline()
+            adopt(page)
+        } catch {
+            guard unreadOnly == requestedFilter, fetchedAt == requestedList else { return }
+            loadFailed = !(error is CancellationError)
+            handle(error, isQuiet: true)
+            hasLoaded = true
+        }
+    }
+
+    /// Copies the state of the articles in `page` to the list, and holds the
+    /// page for the New Articles button if it has any the list lacks.
+    private func adopt(_ page: PaginatedArticles) {
+        let fresh = Dictionary(page.articles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var updated = articles
+        for index in updated.indices where !changedDuringFetch.contains(updated[index].id) {
+            let article = updated[index]
+            if let server = fresh[article.id] {
+                updated[index].isRead = server.isRead
+                updated[index].isStarred = server.isStarred
+            } else if unreadOnly, page.covers(article) {
+                // Unread articles only, and this is no longer among them.
+                updated[index].isRead = true
+            }
+        }
+        let hasNew = containsNewArticles(page)
+        // Set before the articles so that it is saved with them.
+        if !hasNew { fetchedAt = Date() }
+        articles = updated
+        pendingPage = hasNew ? page : nil
+        if articles.isEmpty { showNewArticles() }
+    }
+
     /// Loads the first page, discarding any previously loaded pages. Used
     /// for the initial load, pull-to-refresh, and filter and query changes.
     func load() async {
@@ -364,7 +518,9 @@ final class ArticleListViewModel: ObservableObject {
         } catch {
             guard unreadOnly == requestedFilter, searchQuery == requestedQuery else { return }
             loadFailed = !(error is CancellationError)
-            handle(error)
+            // A cached list has a banner saying that it could not be
+            // refreshed.
+            handle(error, isQuiet: isShowingCachedData && !articles.isEmpty)
         }
         hasLoaded = true
     }
@@ -380,16 +536,20 @@ final class ArticleListViewModel: ObservableObject {
         loadFailed = false
         lostConnection = false
         fetchedAt = Date()
-        // Content that could not be fetched offline may be fetched now.
-        let missingOffline = contentMissingOffline
-        contentUnavailable.subtract(missingOffline)
-        contentMissingOffline = []
         // Set before the articles so their write to the cache goes
         // through.
         hasLoaded = true
         articles = keepingLoadedContent(page.articles)
-        // The reader fetches content when an article opens, so one open
-        // now would otherwise wait on a placeholder.
+        retryContentMissingOffline()
+    }
+
+    /// Fetches content that could not be fetched offline. The reader does so
+    /// only when an article opens, so one open now would otherwise wait on a
+    /// placeholder.
+    private func retryContentMissingOffline() {
+        let missingOffline = contentMissingOffline
+        contentUnavailable.subtract(missingOffline)
+        contentMissingOffline = []
         for id in missingOffline {
             Task { await loadContent(for: id) }
         }
@@ -405,8 +565,9 @@ final class ArticleListViewModel: ObservableObject {
     }
 
     /// Looks for articles published since the list loaded, for a return to
-    /// the app. It leaves the list alone and sets `hasNewArticles`, except
-    /// that an empty list shows them at once. No-op for lists other than
+    /// the app. It leaves the rows where they are and sets `hasNewArticles`,
+    /// except that an empty list shows them at once. Articles read or starred
+    /// on another device are updated in place. No-op for lists other than
     /// feeds, and within `newArticleCheckInterval` of the last load or check.
     /// Failures are silent, since the user did not ask for the check.
     func checkForNewArticles() async {
@@ -417,14 +578,13 @@ final class ArticleListViewModel: ObservableObject {
         defer { isCheckingForNew = false }
         let requestedFilter = unreadOnly
         let requestedList = fetchedAt
+        changedDuringFetch = []
         do {
             let page = try await fetchPage()
             // A load or a filter change replaced the list meanwhile.
             guard unreadOnly == requestedFilter, fetchedAt == requestedList else { return }
             checkedForNewAt = Date()
-            guard containsNewArticles(page) else { return }
-            pendingPage = page
-            if articles.isEmpty { showNewArticles() }
+            adopt(page)
         } catch NetworkError.unauthorized {
             onSessionExpired()
         } catch {}
@@ -540,8 +700,14 @@ final class ArticleListViewModel: ObservableObject {
             // New articles arriving between page fetches can shift the
             // windows; drop any rows the list already has.
             let loadedIDs = Set(articles.map(\.id))
-            articles += page.articles.filter { !loadedIDs.contains($0.id) }
+            let isCached = firstPageCount == articles.count && firstPageCount < Self.cachedArticleLimit
+            let added = page.articles.filter { !loadedIDs.contains($0.id) }
             nextCursor = page.nextCursor
+            if isCached {
+                firstPageCount += added.count
+                firstPageCursor = page.nextCursor
+            }
+            articles += added
             isPagingPaused = pausesPaging(after: page.articles)
             return true
         } catch {
@@ -552,6 +718,7 @@ final class ArticleListViewModel: ObservableObject {
 
     func toggleUnreadFilter() async {
         unreadOnly.toggle()
+        LastPlace.shared.setUnreadOnly(unreadOnly, in: selection.apiFeedID)
         await clearAndLoad()
     }
 
@@ -561,6 +728,9 @@ final class ArticleListViewModel: ObservableObject {
         // overwrite the cache, and the other filter's cache is not written
         // while it is restored.
         hasLoaded = false
+        keepsPlace = false
+        restoredPlace = nil
+        visibleIDs = []
         isShowingCachedData = false
         loadFailed = false
         fetchedAt = nil
@@ -652,6 +822,7 @@ final class ArticleListViewModel: ObservableObject {
               let index = articles.firstIndex(where: { $0.id == article.id }) else { return }
         if isRead { keptUnread.remove(article.id) } else { keptUnread.insert(article.id) }
         articles[index].isRead = isRead
+        changedDuringFetch.insert(article.id)
         broadcastArticle(at: index)
         reportUnreadChange(for: article, isRead: isRead)
         do {
@@ -694,6 +865,7 @@ final class ArticleListViewModel: ObservableObject {
     func toggleStar(_ article: Article) async {
         guard !isOffline, let index = articles.firstIndex(where: { $0.id == article.id }) else { return }
         articles[index].isStarred.toggle()
+        changedDuringFetch.insert(article.id)
         broadcastArticle(at: index)
         do {
             try await client.toggleStar(articleID: article.id)
@@ -720,7 +892,7 @@ final class ArticleListViewModel: ObservableObject {
         }
     }
 
-    /// Writes the first page back to the cache after any change to it, such
+    /// Writes the first pages back to the cache after any change to them, such
     /// as a read or star toggle. Full content is left out: it is fetched
     /// again when an article opens, and would make every write large.
     /// The full content is kept separately, per article.
@@ -736,7 +908,7 @@ final class ArticleListViewModel: ObservableObject {
                                  unreadOnly: unreadOnly)
     }
 
-    private func handle(_ error: Error) {
+    private func handle(_ error: Error, isQuiet: Bool = false) {
         if error is CancellationError { return }
         switch error {
         case NetworkError.unauthorized:
@@ -751,6 +923,6 @@ final class ArticleListViewModel: ObservableObject {
         default:
             break
         }
-        errorMessage = error.localizedDescription
+        if !isQuiet { errorMessage = error.localizedDescription }
     }
 }
