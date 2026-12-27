@@ -7,7 +7,7 @@ require (
 	cloud.google.com/go/datastore v1.29.0
 	cloud.google.com/go/monitoring v1.33.0
 	cloud.google.com/go/secretmanager v1.26.0
-	github.com/gin-contrib/gzip v1.2.10
+	github.com/gin-contrib/gzip v1.2.11
 	github.com/gin-gonic/gin v1.12.0
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/microcosm-cc/bluemonday v1.0.27
