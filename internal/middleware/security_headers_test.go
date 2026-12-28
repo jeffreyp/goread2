@@ -166,7 +166,7 @@ func TestSecurityHeaders_CSPAllowsGoogleFonts(t *testing.T) {
 	}
 }
 
-func TestSecurityHeaders_CSPAllowsDOMPurifyCDN(t *testing.T) {
+func TestSecurityHeaders_CSPAllowsOnlyOwnScripts(t *testing.T) {
 	if err := os.Unsetenv("CSP_REPORT_ONLY"); err != nil {
 		t.Fatal(err)
 	}
@@ -174,8 +174,8 @@ func TestSecurityHeaders_CSPAllowsDOMPurifyCDN(t *testing.T) {
 	w := doRequest(r)
 
 	csp := w.Header().Get("Content-Security-Policy")
-	if !strings.Contains(csp, "https://cdn.jsdelivr.net") {
-		t.Error("CSP should allow cdn.jsdelivr.net in script-src for DOMPurify")
+	if !strings.Contains(csp, "script-src 'self';") {
+		t.Errorf("script-src should allow only 'self', got %q", csp)
 	}
 }
 

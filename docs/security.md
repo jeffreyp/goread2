@@ -88,9 +88,9 @@ CORS is disabled by default (`internal/middleware/cors.go`). Setting `ALLOWED_OR
 
 `internal/middleware/security_headers.go` sends an enforcing `Content-Security-Policy` header on every response. Setting `CSP_REPORT_ONLY=true` sends the same policy as `Content-Security-Policy-Report-Only` instead, so browsers log violations to the console without blocking them.
 
-`script-src` allows only `'self'` and `https://cdn.jsdelivr.net` (DOMPurify). It does not allow `'unsafe-inline'`, so a script injected through feed content does not run even if it gets past sanitization. The frontend follows two rules to stay within this policy:
+`script-src` allows only `'self'`. The frontend build copies DOMPurify from the npm package into `web/static/js/purify.min.js`, so the site serves the version in `package-lock.json` and Dependabot updates reach it. The policy does not allow `'unsafe-inline'`, so a script injected through feed content does not run even if it gets past sanitization. The frontend follows two rules to stay within this policy:
 
-- Templates load only external scripts. For example, the subscription success and cancel pages use `web/static/js/subscription-redirect.js` rather than an inline redirect script.
+- Templates load only script files served by GoRead2, never inline scripts or files from another host. For example, the subscription success and cancel pages use `web/static/js/subscription-redirect.js` rather than an inline redirect script.
 - JavaScript that builds markup binds event handlers with `addEventListener`, never with inline `on*` attributes such as `onclick`.
 
 `style-src` allows `https://fonts.googleapis.com` for the Inter font stylesheet, and still allows `'unsafe-inline'` because sanitized article content and templates carry inline `style` attributes.

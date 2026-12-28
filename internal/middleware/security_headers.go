@@ -16,13 +16,14 @@ func SecurityHeaders() gin.HandlerFunc {
 	reportOnlyCSP := os.Getenv("CSP_REPORT_ONLY") == "true"
 
 	// Content-Security-Policy directives:
-	// - script-src: no 'unsafe-inline'; templates load only external scripts and
+	// - script-src: no 'unsafe-inline'; templates load only this
+	//   site's own script files and
 	//   the frontend binds event listeners instead of inline on* attributes
 	// - style-src: 'unsafe-inline' required for inline styles in templates and article content;
 	//   fonts.googleapis.com serves the Inter stylesheet (font files come from fonts.gstatic.com)
 	// - img-src: http: and https: because RSS article content has images from arbitrary domains
 	csp := "default-src 'self'; " +
-		"script-src 'self' https://cdn.jsdelivr.net; " +
+		"script-src 'self'; " +
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
 		"img-src 'self' data: http: https:; " +
 		"connect-src 'self'; " +

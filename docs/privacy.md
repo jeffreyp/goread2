@@ -49,7 +49,6 @@ The web frontend sets only the following cookies and browser storage entries, no
 GoRead2 uses no third-party analytics, advertising, or tracking. Some content loads directly from other servers, which receive the visitor's IP address and browser details but set no cookies:
 
 - **Google Fonts** serves the Inter stylesheet on every page.
-- **cdn.jsdelivr.net** serves DOMPurify on every page.
 - **Google** serves the signed-in user's profile picture.
 - **Feed publishers** serve the images and media inside articles. GoRead2's servers fetch the feeds themselves, so publishers do not learn which feeds a user subscribes to.
 

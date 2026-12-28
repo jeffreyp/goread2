@@ -191,6 +191,7 @@ Unauthenticated HTTP assertions run against a base URL after every staging and p
 - `GET /api/feeds`: 401 with a JSON error body (auth middleware ran, database responded)
 - `GET /auth/login`: 200 with a JSON `auth_url` pointing at `accounts.google.com` (OAuth config loaded). Note this is a JSON response, not a server-side redirect; the handler hands the URL to the frontend to redirect the browser itself, so there's no `Location` header or 302 to check.
 - `GET /static/js/app.min.js`: 200, `Content-Type: application/javascript` (frontend build present)
+- `GET /static/js/purify.min.js`: 200, body contains `DOMPurify` (article sanitizer present)
 - `GET /static/css/styles.min.css`: 200
 - `Strict-Transport-Security` header present on `/`: only set when `GAE_ENV=standard` (see `internal/middleware/security_headers.go`), so this assertion only passes when run against a real App Engine deployment, not a local dev server
 - `X-Content-Type-Options: nosniff` header present on `/`

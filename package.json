@@ -13,7 +13,7 @@
     "lint:js": "eslint web/static/js/*.js",
     "build": "npm run build:css && npm run build:js",
     "build:css": "csso web/static/css/styles.css --output web/static/css/styles.min.css",
-    "build:js": "terser web/static/js/app.js -o web/static/js/app.min.js --compress --mangle && terser web/static/js/modals.js -o web/static/js/modals.min.js --compress --mangle && terser web/static/js/account.js -o web/static/js/account.min.js --compress --mangle",
+    "build:js": "terser web/static/js/app.js -o web/static/js/app.min.js --compress --mangle && terser web/static/js/modals.js -o web/static/js/modals.min.js --compress --mangle && terser web/static/js/account.js -o web/static/js/account.min.js --compress --mangle && cp node_modules/dompurify/dist/purify.min.js web/static/js/purify.min.js",
     "watch:js": "chokidar 'web/static/js/app.js' 'web/static/js/modals.js' 'web/static/js/account.js' -c 'npm run build:js'"
   },
   "devDependencies": {
@@ -37,7 +37,8 @@
       "**/web/tests/goread-app.test.js",
       "**/web/tests/account-app.test.js",
       "**/web/tests/integration.test.js",
-      "**/web/tests/article-scroll.test.js"
+      "**/web/tests/article-scroll.test.js",
+      "**/web/tests/sanitize-content.test.js"
     ],
     "setupFilesAfterEnv": [
       "<rootDir>/web/tests/setup.js"

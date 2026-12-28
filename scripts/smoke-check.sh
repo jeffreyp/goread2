@@ -108,6 +108,16 @@ else
   fail "GET /static/js/app.min.js Content-Type is not application/javascript"
 fi
 
+# GET /static/js/purify.min.js returns 200 and is DOMPurify, which the frontend
+# needs to sanitize article HTML
+fetch "/static/js/purify.min.js"
+check_status "/static/js/purify.min.js" 200
+if grep -q "DOMPurify" "$BODY_FILE"; then
+  pass "GET /static/js/purify.min.js is DOMPurify"
+else
+  fail "GET /static/js/purify.min.js is not DOMPurify"
+fi
+
 # GET /static/css/styles.min.css returns 200
 fetch "/static/css/styles.min.css"
 check_status "/static/css/styles.min.css" 200
