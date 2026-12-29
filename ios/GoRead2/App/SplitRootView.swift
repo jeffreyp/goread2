@@ -25,6 +25,16 @@ struct SplitRootView: View {
     @State private var selectedArticleID: Int?
     @State private var isSearchFocused = false
     @Environment(\.scenePhase) private var scenePhase
+    /// When the app last went to the background, until it returns.
+    @State private var leftAt: Date?
+    /// The return that this launch is, if it reopens the last place.
+    @State private var launchVisit = Visit(leftAt: LastPlace.shared.restoredAt)
+
+    /// One return to the app.
+    private struct Visit {
+        let leftAt: Date?
+        let returnedAt = Date()
+    }
 
     #if os(macOS)
     @EnvironmentObject private var authManager: AuthManager
@@ -102,8 +112,12 @@ struct SplitRootView: View {
             // Read-state changes adjust the sidebar's badges locally; resync
             // with the server on returning to the app, which also picks up
             // reads made on other devices.
-            guard phase == .active, feedViewModel.hasLoaded else { return }
-            Task { await feedViewModel.refreshUnreadCounts() }
+            if phase == .background { leftAt = Date() }
+            guard phase == .active else { return }
+            let visit = Visit(leftAt: leftAt)
+            leftAt = nil
+            guard feedViewModel.hasLoaded else { return }
+            Task { await update(for: visit) }
         }
         .background(shortcutButtons)
     }
@@ -114,7 +128,11 @@ struct SplitRootView: View {
                                    selection: selection,
                                    selectedArticleID: $selectedArticleID,
                                    refreshAction: refreshAllPanes,
-                                   markAllReadAction: markAllReadAndRefreshCounts)
+                                   markAllReadAction: markAllReadAndRefreshCounts,
+                                   showNewArticlesAction: showNewArticles,
+                                   onReopened: {
+                                       showNewArticles(on: launchVisit, leaving: viewModel.articleToReopen?.id)
+                                   })
         if selection == .search {
             list.articleSearch(viewModel, isFocused: $isSearchFocused)
         } else {
@@ -204,6 +222,65 @@ struct SplitRootView: View {
                   !$0.isRead && !knownIDs.contains($0.id)
               }) else { return }
         selectedArticleID = firstNew.id
+    }
+
+    /// Brings the counts and the list up to date on returning to the app.
+    private func update(for visit: Visit) async {
+        guard let viewModel = articleViewModel else {
+            return await feedViewModel.refreshUnreadCounts()
+        }
+        let openID = selectedArticleID
+        let wasEmpty = viewModel.articles.isEmpty
+        let oldCount = unreadCount(for: viewModel.selection)
+        async let counts: Void = feedViewModel.refreshUnreadCounts()
+        await viewModel.checkForNewArticles()
+        showNewArticles(on: visit, leaving: openID)
+        await counts
+        await viewModel.checkForNewArticles(unreadCount: unreadCount(for: viewModel.selection), oldCount: oldCount)
+        showNewArticles(on: visit, leaving: openID)
+        // An empty list has shown them already.
+        if wasEmpty, viewModel === articleViewModel, viewModel.selection.isStream, selectedArticleID == nil {
+            selectedArticleID = viewModel.articles.first { !$0.isRead }?.id
+        }
+    }
+
+    private func unreadCount(for selection: FeedSelection) -> Int {
+        switch selection {
+        case .all: return feedViewModel.totalUnread
+        case let .feed(feed): return feedViewModel.unreadCount(for: feed)
+        case .starred, .search: return 0
+        }
+    }
+
+    /// Goes to the new articles, if there are any, when the user is likely to
+    /// be back for them: after some time away, and with nothing under way that
+    /// this would interrupt. Otherwise they stay behind the New Articles
+    /// button.
+    private func showNewArticles(on visit: Visit, leaving openID: Int?) {
+        #if os(iOS)
+        guard let articleViewModel, articleViewModel.hasNewArticles,
+              let leftAt = visit.leftAt,
+              // The answer took so long that the user has settled in.
+              Date().timeIntervalSince(visit.returnedAt) < 10,
+              selectedArticleID == openID,
+              LastPlace.shared.touchedAt < visit.returnedAt,
+              !UIApplication.shared.isPresentingScreen else { return }
+        let timeAway = visit.returnedAt.timeIntervalSince(leftAt)
+        guard timeAway >= ArticleListViewModel.newArticleCheckInterval,
+              timeAway >= LastPlace.maxAge || !LastPlace.shared.isPartwayThrough(articleID: openID) else { return }
+        showNewArticles()
+        #endif
+    }
+
+    /// Adds the new articles to the list and opens the first unread one. The
+    /// article that was open stays in the list.
+    private func showNewArticles() {
+        guard let articleViewModel else { return }
+        let openID = selectedArticleID
+        articleViewModel.showNewArticles(keeping: openID)
+        if let first = articleViewModel.articles.first(where: { !$0.isRead && $0.id != openID }) {
+            selectedArticleID = first.id
+        }
     }
 
     /// Mark All Read from the toolbar or the menu: marks every article read,

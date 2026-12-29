@@ -118,7 +118,7 @@ A 401 from the session check or from any other request signs the user out. Any o
 
 iOS ends suspended apps to free memory, so returning to the app is often a launch. `LastPlace` (`ios/GoRead2/Persistence/LastPlace.swift`) makes the two look alike. It records the tab or sidebar row, the All/Unread setting, the first row on screen, the open article, and how far that article is scrolled, and the next launch opens there. On Mac, the scroll position inside the article is not kept. A search is not repeated.
 
-All Articles, or a single feed, reopened this way keeps its cached rows in place. The server's answer changes only their read and star state, and new articles wait behind the New Articles button. Any other list opens on its cached copy and then shows the server's. An article that was marked unread and left open stays unread when a launch reopens it.
+All Articles, or a single feed, reopened this way keeps its cached rows in place. The server's answer changes only their read and star state, and new articles wait behind the New Articles button, except when an iPad [goes to them](#new-articles). Any other list opens on its cached copy and then shows the server's. An article that was marked unread and left open stays unread when a launch reopens it.
 
 After 8 hours away, a launch starts at the top of All Articles instead, on the assumption that the user is back for what is new. The place is stored with the launch cache and deleted with it when the session ends.
 
@@ -177,7 +177,18 @@ The list loads further pages as it scrolls. The server skips read articles a str
 
 ### New Articles
 
-Returning to the app does not reload the article list. The age shown in each row is brought up to date. If at least 15 minutes have passed since the list was loaded or last checked, `ArticleListViewModel.checkForNewArticles()` fetches the first page in the background. When that page has unread articles missing from the list, a New Articles button appears over the top of the list, and rows are added only when it is tapped. Articles read or starred on another device are updated in place. An empty list shows them at once. A check that fails shows nothing. Pull-to-refresh reloads the list at any time.
+Returning to the app does not reload the article list. The age shown in each row is brought up to date. If at least 15 minutes have passed since the list was loaded or last checked, `ArticleListViewModel.checkForNewArticles()` fetches the first page in the background. When that page has unread articles missing from the list, a button with their number, such as 3 New Articles, appears over the top of the list, and rows are added only when it is tapped. On iPad and Mac, tapping it also opens the first of them; the article that was open stays in the list. Articles read or starred on another device are updated in place. An empty list shows them at once. A check that fails shows nothing. Pull-to-refresh reloads the list at any time.
+
+The check runs sooner when the unread counts, which are fetched on every return, show something the list lacks: the count has gone up, or the list has nothing unread left. On iPhone this applies to Today. While the list has unread articles, ones dated before its oldest row don't count as new, since they are further down the same list. Once everything in it is read, they do.
+
+On iPad, returning after at least 15 minutes goes to the new articles without a tap, and opens the first one. The button is shown instead when that would interrupt something:
+
+- The open article is scrolled partway. The first 40 points and the last half screen don't count. After 8 hours away, this no longer applies.
+- A web page, sheet, or dialog is open.
+- The list or reader has been scrolled, or another article opened, since the return. Scrolling the list is detected on iPadOS 18 and later.
+- The server took more than 10 seconds to answer.
+
+A launch that reopens the last place follows the same rules, counting from when the app was left.
 
 These checks cover All Articles and single feeds, not Starred or Search.
 

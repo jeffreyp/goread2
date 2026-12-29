@@ -81,7 +81,11 @@ struct TabRootView: View {
             // Picks up reads made on other devices and corrects any drift in
             // the locally adjusted counts.
             guard phase == .active, feedViewModel.hasLoaded else { return }
-            Task { await feedViewModel.refreshUnreadCounts() }
+            Task {
+                let oldCount = feedViewModel.totalUnread
+                await feedViewModel.refreshUnreadCounts()
+                await todayViewModel.checkForNewArticles(unreadCount: feedViewModel.totalUnread, oldCount: oldCount)
+            }
         }
     }
 

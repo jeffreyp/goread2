@@ -236,6 +236,36 @@ private struct RowFocusRingRemover: UIViewRepresentable {
 }
 #endif
 
+#if os(iOS)
+extension UIApplication {
+    /// True while a sheet, web page, or dialog covers part of the app.
+    var isPresentingScreen: Bool {
+        connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .contains { $0.rootViewController?.presentedViewController != nil }
+    }
+}
+#endif
+
+extension View {
+    /// Calls `action` when the user starts to scroll this view, as opposed to
+    /// the app scrolling it. Never called before iOS 18.
+    @ViewBuilder
+    func onUserScroll(_ action: @escaping () -> Void) -> some View {
+        #if os(iOS)
+        if #available(iOS 18, *) {
+            onScrollPhaseChange { _, phase in
+                if phase == .interacting { action() }
+            }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+
 /// Toolbar placement for the reader's article navigation controls: the
 /// bottom bar on iOS, the window toolbar on macOS, which has no bottom bar.
 var readerToolbarPlacement: ToolbarItemPlacement {

@@ -30,6 +30,12 @@ struct ArticleListView: View {
     /// iPad split view passes an action that also refreshes the sidebar's
     /// unread badges.
     var markAllReadAction: (() async -> Void)?
+    /// Replaces the New Articles button's default action (updating this list
+    /// only). The split view passes one that also opens the first of them.
+    var showNewArticlesAction: (() -> Void)?
+    /// Called after the first load of a list that a launch reopened with an
+    /// article selected.
+    var onReopened: (() -> Void)?
 
     @State private var showMarkAllReadConfirmation = false
     /// Where the visible part of the list starts, in global coordinates.
@@ -95,7 +101,8 @@ struct ArticleListView: View {
             Text(viewModel.errorMessage ?? "")
         }
         .onChange(of: scenePhase) { phase in
-            guard phase == .active else { return }
+            // The split view makes its own check, to open what it finds.
+            guard phase == .active, selectedArticleID == nil else { return }
             Task { await viewModel.checkForNewArticles() }
         }
         .task {
@@ -116,8 +123,11 @@ struct ArticleListView: View {
             // is left alone. This waits for the server's list rather than
             // using the cached one: opening an article marks it read, and a
             // cached article may since have been read on another device.
-            if selection.isStream, let selectedArticleID, selectedArticleID.wrappedValue == nil {
+            guard selection.isStream, let selectedArticleID else { return }
+            if selectedArticleID.wrappedValue == nil {
                 selectedArticleID.wrappedValue = viewModel.articles.first(where: { !$0.isRead })?.id
+            } else {
+                onReopened?()
             }
         }
     }
@@ -175,10 +185,12 @@ struct ArticleListView: View {
                 }
             }
             .listStyle(.plain)
+            .onUserScroll { LastPlace.shared.noteTouch() }
             .overlay(alignment: .top) {
                 if viewModel.hasNewArticles {
                     newArticlesButton {
-                        viewModel.showNewArticles(keeping: selectedArticleID?.wrappedValue)
+                        if let showNewArticlesAction { return showNewArticlesAction() }
+                        viewModel.showNewArticles()
                         guard let first = viewModel.articles.first?.id else { return }
                         // The list has the new rows only after this update.
                         DispatchQueue.main.async {
@@ -208,7 +220,7 @@ struct ArticleListView: View {
 
     private func newArticlesButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label("New Articles", systemImage: "arrow.up")
+            Label(newArticlesTitle, systemImage: "arrow.up")
                 .font(.subheadline.weight(.semibold))
         }
         .buttonStyle(.borderedProminent)
@@ -218,6 +230,14 @@ struct ArticleListView: View {
         .shadow(radius: 4, y: 2)
         .padding(.top, 8)
         .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    private var newArticlesTitle: String {
+        switch viewModel.newArticleCount {
+        case 1: return "1 New Article"
+        case ArticleListViewModel.pageSize...: return "\(ArticleListViewModel.pageSize)+ New Articles"
+        case let count: return "\(count) New Articles"
+        }
     }
 
     private func refresh() async {

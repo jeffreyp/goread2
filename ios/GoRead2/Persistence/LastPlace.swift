@@ -17,7 +17,7 @@ final class LastPlace {
 
     /// After this long away, a launch starts at the top of the unread
     /// articles instead: by then the user is back for what is new.
-    private static let maxAge: TimeInterval = 8 * 60 * 60
+    static let maxAge: TimeInterval = 8 * 60 * 60
 
     struct ListPlace: Codable {
         var unreadOnly: Bool?
@@ -41,12 +41,16 @@ final class LastPlace {
         /// How far the open article is scrolled.
         var readerArticleID: Int?
         var readerOffset: CGFloat?
+        /// True when that is neither near the start nor near the end.
+        var isPartwayRead: Bool?
     }
 
     private let cache: LaunchCache
     private var current = Place()
     /// What is left of the last session's place for the screens to take.
     private var restorable: Place?
+    /// When the user last scrolled the list or the reader.
+    private(set) var touchedAt = Date.distantPast
 
     private init(cache: LaunchCache) {
         self.cache = cache
@@ -75,6 +79,9 @@ final class LastPlace {
     }
 
     // MARK: - Restoring
+
+    /// When the last session's place was saved, if this launch returns to it.
+    var restoredAt: Date? { restorable?.savedAt }
 
     var restoredTab: String? { restorable?.tab }
 
@@ -157,8 +164,18 @@ final class LastPlace {
     }
 
     /// Not written until `save()`, like the list's position.
-    func setReaderOffset(_ offset: CGFloat, articleID: Int) {
+    func setReaderOffset(_ offset: CGFloat, isPartway: Bool, articleID: Int) {
         current.readerArticleID = articleID
         current.readerOffset = offset
+        current.isPartwayRead = isPartway
+    }
+
+    /// True when the app was last left in the middle of this article.
+    func isPartwayThrough(articleID: Int?) -> Bool {
+        current.readerArticleID == articleID && current.isPartwayRead == true
+    }
+
+    func noteTouch() {
+        touchedAt = Date()
     }
 }

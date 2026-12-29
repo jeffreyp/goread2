@@ -132,7 +132,9 @@ final class ArticleListViewModel: ObservableObject {
     private var searchTask: Task<Void, Never>?
     /// The least time between a load or check and the next check for new
     /// articles.
-    private static let newArticleCheckInterval: TimeInterval = 15 * 60
+    static let newArticleCheckInterval: TimeInterval = 15 * 60
+    /// The number of articles the server returns at a time.
+    static let pageSize = 50
     private var checkedForNewAt: Date?
     private var isCheckingForNew = false
     private var isLoadingFirst = false
@@ -491,7 +493,7 @@ final class ArticleListViewModel: ObservableObject {
                 updated[index].isRead = true
             }
         }
-        let hasNew = containsNewArticles(page)
+        let hasNew = !newArticles(in: page).isEmpty
         // Set before the articles so that it is saved with them.
         if !hasNew { fetchedAt = Date() }
         articles = updated
@@ -564,16 +566,34 @@ final class ArticleListViewModel: ObservableObject {
         pendingPage != nil
     }
 
+    /// The number of articles waiting behind the New Articles button. Only
+    /// one page is fetched, so `pageSize` can mean that there are more.
+    var newArticleCount: Int {
+        pendingPage.map { newArticles(in: $0).count } ?? 0
+    }
+
+    /// Looks for new articles whatever the time since the last check, when
+    /// the server's unread count for this list shows that there are some: it
+    /// has gone up from `oldCount`, or the list has nothing unread left. An
+    /// unread count beside a list without unread articles is a dead end.
+    func checkForNewArticles(unreadCount: Int, oldCount: Int) async {
+        guard unreadCount > oldCount || (unreadCount > 0 && unreadLoadedCount == 0),
+              !hasNewArticles,
+              // The check made on returning to the app is just as fresh.
+              Date().timeIntervalSince(checkedForNewAt ?? .distantPast) > 30 else { return }
+        await checkForNewArticles(isDue: true)
+    }
+
     /// Looks for articles published since the list loaded, for a return to
     /// the app. It leaves the rows where they are and sets `hasNewArticles`,
     /// except that an empty list shows them at once. Articles read or starred
     /// on another device are updated in place. No-op for lists other than
-    /// feeds, and within `newArticleCheckInterval` of the last load or check.
-    /// Failures are silent, since the user did not ask for the check.
-    func checkForNewArticles() async {
+    /// feeds, and, unless `isDue`, within `newArticleCheckInterval` of the
+    /// last load or check. Failures are silent, since the user did not ask for the check.
+    func checkForNewArticles(isDue: Bool = false) async {
         let last = max(fetchedAt ?? .distantPast, checkedForNewAt ?? .distantPast)
         guard hasLoaded, selection.isStream, !isOffline, !isCheckingForNew,
-              Date().timeIntervalSince(last) >= Self.newArticleCheckInterval else { return }
+              isDue || Date().timeIntervalSince(last) >= Self.newArticleCheckInterval else { return }
         isCheckingForNew = true
         defer { isCheckingForNew = false }
         let requestedFilter = unreadOnly
@@ -590,13 +610,16 @@ final class ArticleListViewModel: ObservableObject {
         } catch {}
     }
 
-    /// Whether `page` has unread articles missing from the list. Older ones
-    /// than the list has loaded do not count: in an unread-only list they
-    /// move onto the first page as the ones above them are read.
-    private func containsNewArticles(_ page: PaginatedArticles) -> Bool {
+    /// The unread articles in `page` that are missing from the list. Older
+    /// ones than the list has loaded do not count while it has unread
+    /// articles: in an unread-only list they move onto the first page as the
+    /// ones above them are read. Once everything in the list is read, they
+    /// are what comes next. Feeds often deliver articles hours after the date
+    /// on them, so a short list can be newer than the articles just arrived.
+    private func newArticles(in page: PaginatedArticles) -> [Article] {
         let loadedIDs = Set(articles.map(\.id))
-        let oldest = hasMorePages ? articles.last?.publishedAt : nil
-        return page.articles.contains { article in
+        let oldest = hasMorePages && unreadLoadedCount > 0 ? articles.last?.publishedAt : nil
+        return page.articles.filter { article in
             !article.isRead && !loadedIDs.contains(article.id)
                 && article.publishedAt >= oldest ?? .distantPast
         }
@@ -625,7 +648,8 @@ final class ArticleListViewModel: ObservableObject {
     private func fetchPage(after cursor: String? = nil) async throws -> PaginatedArticles {
         switch selection {
         case .all, .feed:
-            return try await client.getArticles(feedID: selection.apiFeedID, cursor: cursor, unreadOnly: unreadOnly)
+            return try await client.getArticles(feedID: selection.apiFeedID, cursor: cursor, unreadOnly: unreadOnly,
+                                                limit: Self.pageSize)
         case .starred:
             return try await client.getStarredArticles(cursor: cursor)
         case .search:

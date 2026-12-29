@@ -264,12 +264,19 @@ struct ArticleWebView: PlatformViewRepresentable {
             let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
             lastOffset = offset
             reloadsLeft = 3
-            LastPlace.shared.setReaderOffset(offset, articleID: loadedPage.articleID)
+            // The last half screen is often links and credits, so reaching it
+            // counts as the end.
+            let visible = scrollView.bounds.inset(by: scrollView.adjustedContentInset).height
+            let remaining = scrollView.contentSize.height - offset - visible
+            LastPlace.shared.setReaderOffset(offset,
+                                             isPartway: offset > 40 && remaining > visible / 2,
+                                             articleID: loadedPage.articleID)
             LastPlace.shared.save()
         }
 
         @objc private func didPan() {
             pendingOffset = nil
+            LastPlace.shared.noteTouch()
         }
 
         /// Runs as the page grows, so that it is in place as soon as there is
