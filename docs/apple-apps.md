@@ -165,7 +165,7 @@ The app icon carries the account's total unread count, the same number as the Al
 
 `ios/GoRead2/Components/BadgeRefresh.swift` updates the badge while the app is in the background, at most every 2 hours. That matches how often the server fetches feeds, and counting unread articles is the server's most expensive query. On iOS and iPadOS the system decides when to wake the app, based on how it is used, battery, and network, so checks can be hours apart. They stop while badges or Background App Refresh are off, and after the app is force-quit, until it is next opened. On macOS the app checks while it is running, unless the count changed within the last 2 hours.
 
-An import from the feed list, the settings screen, or the Mac File menu posts `OPMLTransfer.didImport`, and the feed list reloads on it.
+An import from the feed list, the settings screen, or the Mac File menu posts `OPMLTransfer.didImport`, and the feed list reloads on it. The result of an import from the feed list is text in the list, since an alert is lost when the import finishes while the file picker is still closing. It is pinned above the feeds until it is dismissed, or shown below the Import OPML button on the welcome screen when no feeds were added.
 
 ## Article List
 

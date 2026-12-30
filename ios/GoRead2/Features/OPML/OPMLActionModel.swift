@@ -10,7 +10,7 @@ final class OPMLActionModel: ObservableObject {
     @Published var isImporting = false
     @Published var export: ExportedFile?
     /// The one result message on screen, if any, for either outcome: an alert
-    /// on the Mac, and text below the import button on iOS.
+    /// on the Mac, and text in the feed list on iOS.
     @Published var alert: OPMLAlert?
     /// True while an import or export request is in flight; the menu
     /// commands stay enabled, but a second request is ignored.

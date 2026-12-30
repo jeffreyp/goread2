@@ -96,8 +96,13 @@ struct FeedListView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if viewModel.isShowingStaleData {
-                OfflineBanner(fetchedAt: viewModel.fetchedAt, isOffline: viewModel.isOffline)
+            VStack(spacing: 0) {
+                if viewModel.isShowingStaleData {
+                    OfflineBanner(fetchedAt: viewModel.fetchedAt, isOffline: viewModel.isOffline)
+                }
+                #if os(iOS)
+                importNotice
+                #endif
             }
         }
         .refreshable {
@@ -145,8 +150,6 @@ struct FeedListView: View {
         if sidebarSelection == nil {
             Section {
                 importButton
-            } footer: {
-                importResult
             }
         }
         #endif
@@ -162,12 +165,33 @@ struct FeedListView: View {
             .disabled(viewModel.isOffline || opml.isBusy)
     }
 
-    /// The last import's outcome, below the button. An alert would be lost
-    /// when the import finishes while the file picker is still closing.
+    /// The last import's outcome, pinned above the feeds until it is
+    /// dismissed: the import may have started from the welcome screen, which
+    /// goes away once feeds load, or from below a long list. An alert would
+    /// be lost when the import finishes while the file picker is still
+    /// closing.
     @ViewBuilder
-    private var importResult: some View {
+    private var importNotice: some View {
         if let result = opml.alert {
-            Text(result.message)
+            HStack(spacing: 8) {
+                Text(result.message)
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    withAnimation { opml.alert = nil }
+                } label: {
+                    Label("Dismiss", systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+            }
+            .padding(.leading)
+            .padding(.vertical, 4)
+            // Stops at the notice's own edge, or it would blur the large title.
+            .background(.bar, ignoresSafeAreaEdges: .horizontal)
         }
     }
 
@@ -224,11 +248,13 @@ struct FeedListView: View {
                 #if os(iOS)
                 importButton
                     .padding(.top, 8)
-                importResult
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
+                if let result = opml.alert {
+                    Text(result.message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                }
                 #endif
             }
         }
