@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -2123,11 +2124,39 @@ func TestImportOPML(t *testing.T) {
 		}
 	})
 
-	t.Run("malformed XML returns 500", func(t *testing.T) {
-		handler := newFeedHandlerWithSubscription(newMockDBFeedHandler())
+	badFiles := []struct {
+		name, content, wantError string
+	}{
+		{"truncated XML", `<opml><body><outline`, "could not be read as OPML"},
+		{"not XML", "This is not XML", "could not be read as OPML"},
+		{"empty file", "", "could not be read as OPML"},
+		{"XML other than OPML", `<rss version="2.0"><channel></channel></rss>`, "could not be read as OPML"},
+		{"nested too deeply", strings.Repeat("<outline>", 60) + strings.Repeat("</outline>", 60), "too many levels"},
+	}
+	for _, tt := range badFiles {
+		t.Run(tt.name+" returns 400", func(t *testing.T) {
+			handler := newFeedHandlerWithSubscription(newMockDBFeedHandler())
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = newOPMLRequest(t, "opml", "feeds.opml", []byte(tt.content))
+			c.Set("user", testUser)
+			handler.ImportOPML(c)
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("expected 400, got %d: %s", w.Code, w.Body.String())
+			}
+			if !strings.Contains(w.Body.String(), tt.wantError) {
+				t.Errorf("expected an error containing %q, got %s", tt.wantError, w.Body.String())
+			}
+		})
+	}
+
+	t.Run("database failure returns 500", func(t *testing.T) {
+		db := newMockDBFeedHandler()
+		db.shouldFailGetUserFeeds = true
+		handler := newFeedHandlerWithSubscription(db)
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		c.Request = newOPMLRequest(t, "opml", "feeds.opml", []byte(`<opml><body><outline`))
+		c.Request = newOPMLRequest(t, "opml", "feeds.opml", []byte(`<opml version="1.0"><body></body></opml>`))
 		c.Set("user", testUser)
 		handler.ImportOPML(c)
 		if w.Code != http.StatusInternalServerError {

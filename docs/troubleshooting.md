@@ -108,7 +108,8 @@ sqlite3 goread2.db "SELECT title, last_fetch FROM feeds;"
 |---------|-------|-----|
 | "The file exceeds the maximum allowed size of 10 MB." | File over 10 MB | Split the file |
 | "Import would exceed your feed limit of 20 feeds." | Trial account limit. The response's `imported_count` gives the number imported before the limit | Subscribe, or import fewer feeds |
-| "An internal error occurred while importing." | Malformed XML, nesting deeper than 50 levels, or more than 50,000 elements | Validate with `xmllint --noout subscriptions.opml`, and check the server log |
+| "The file could not be read as OPML." | Not an OPML file, malformed XML, or an encoding other than UTF-8 | Validate with `xmllint --noout subscriptions.opml`, and convert the file to UTF-8 |
+| "The OPML file has too many entries or too many levels of folders." | Nesting deeper than 50 levels, or more than 50,000 elements | Split or flatten the file |
 
 ## Database Issues
 

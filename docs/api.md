@@ -351,10 +351,10 @@ Import feeds from OPML file.
 ```
 
 **Error Responses**:
-- `400 Bad Request` - No file provided or file too large
+- `400 Bad Request` - No file provided, file too large, file not readable as OPML, or more than 50 levels of nesting or 50,000 elements
 - `402 Payment Required` - Import would exceed the feed limit, or the trial has expired. A limit response includes `imported_count`, the number of feeds added before the limit
 - `403 Forbidden` - Invalid or missing CSRF token
-- `500 Internal Server Error` - The file could not be read or parsed
+- `500 Internal Server Error` - The import failed on the server
 
 **Example**:
 ```bash

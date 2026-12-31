@@ -580,6 +580,14 @@ func (fh *FeedHandler) ImportOPML(c *gin.Context) {
 			})
 			return
 		}
+		if errors.Is(err, services.ErrInvalidOPML) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "The file could not be read as OPML. Choose an OPML file exported from an RSS reader."})
+			return
+		}
+		if errors.Is(err, services.ErrOPMLTooComplex) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "The OPML file has too many entries or too many levels of folders."})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred while importing. Please try again."})
 		return
 	}

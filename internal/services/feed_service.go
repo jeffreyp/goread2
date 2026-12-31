@@ -1084,17 +1084,17 @@ func validateOPMLComplexity(data []byte) error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("invalid XML: %w", err)
+			return fmt.Errorf("%w: %v", ErrInvalidOPML, err)
 		}
 		switch tok.(type) {
 		case xml.StartElement:
 			depth++
 			elements++
 			if depth > opmlMaxDepth {
-				return fmt.Errorf("OPML nesting depth exceeds maximum of %d", opmlMaxDepth)
+				return fmt.Errorf("%w: nesting depth exceeds maximum of %d", ErrOPMLTooComplex, opmlMaxDepth)
 			}
 			if elements > opmlMaxElements {
-				return fmt.Errorf("OPML element count exceeds maximum of %d", opmlMaxElements)
+				return fmt.Errorf("%w: element count exceeds maximum of %d", ErrOPMLTooComplex, opmlMaxElements)
 			}
 		case xml.EndElement:
 			depth--
@@ -1103,13 +1103,23 @@ func validateOPMLComplexity(data []byte) error {
 	return nil
 }
 
-func (fs *FeedService) ImportOPML(userID int, opmlData []byte) (int, error) {
-	if err := validateOPMLComplexity(opmlData); err != nil {
-		return 0, err
+// parseOPML checks and parses an import file. A failure wraps ErrInvalidOPML
+// or ErrOPMLTooComplex, since both are the file's fault and not the server's.
+func parseOPML(data []byte) (*OPML, error) {
+	if err := validateOPMLComplexity(data); err != nil {
+		return nil, err
 	}
 	var opml OPML
-	if err := xml.Unmarshal(opmlData, &opml); err != nil {
-		return 0, fmt.Errorf("failed to parse OPML: %w", err)
+	if err := xml.Unmarshal(data, &opml); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidOPML, err)
+	}
+	return &opml, nil
+}
+
+func (fs *FeedService) ImportOPML(userID int, opmlData []byte) (int, error) {
+	opml, err := parseOPML(opmlData)
+	if err != nil {
+		return 0, err
 	}
 
 	importedCount := 0
@@ -1131,12 +1141,9 @@ func (fs *FeedService) ImportOPML(userID int, opmlData []byte) (int, error) {
 
 // ImportOPMLWithLimits imports OPML feeds while respecting subscription limits
 func (fs *FeedService) ImportOPMLWithLimits(userID int, opmlData []byte, subscriptionService *SubscriptionService) (int, error) {
-	if err := validateOPMLComplexity(opmlData); err != nil {
+	opml, err := parseOPML(opmlData)
+	if err != nil {
 		return 0, err
-	}
-	var opml OPML
-	if err := xml.Unmarshal(opmlData, &opml); err != nil {
-		return 0, fmt.Errorf("failed to parse OPML: %w", err)
 	}
 
 	// Build a set of the user's existing feed URLs to skip duplicate quota checks

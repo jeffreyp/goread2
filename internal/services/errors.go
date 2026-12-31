@@ -28,6 +28,12 @@ var (
 	// ErrFeedNotModified indicates the feed has not changed since the last fetch (HTTP 304)
 	ErrFeedNotModified = errors.New("feed not modified")
 
+	// ErrInvalidOPML indicates an import file that does not parse as OPML
+	ErrInvalidOPML = errors.New("invalid OPML")
+
+	// ErrOPMLTooComplex indicates an OPML file over the nesting or element limit
+	ErrOPMLTooComplex = errors.New("OPML too complex")
+
 	// Existing subscription-related errors (already defined elsewhere, documented here for reference)
 	// ErrFeedLimitReached - user has reached their feed limit
 	// ErrTrialExpired - user's trial has expired
