@@ -7,6 +7,7 @@ enum PreferenceKey {
     static let density = "listDensity"
     static let showsImages = "showsArticleImages"
     static let marksReadOnScroll = "marksReadOnScroll"
+    static let showsUnreadBadge = "showsUnreadBadge"
 }
 
 enum ThemeChoice: String, CaseIterable, Identifiable {

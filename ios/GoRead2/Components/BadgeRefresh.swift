@@ -47,7 +47,7 @@ enum BadgeRefresh {
 
     /// Asks the system for the next wake-up, replacing any earlier request.
     static func schedule() {
-        guard NetworkClient.shared.credential != nil else { return }
+        guard UnreadBadge.isWanted, NetworkClient.shared.credential != nil else { return }
         let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: interval)
         // Fails when the user has turned off Background App Refresh.
@@ -55,9 +55,13 @@ enum BadgeRefresh {
     }
 
     static func handleTask() async {
+        // Turned off after this wake-up was requested.
+        guard UnreadBadge.isWanted else { return }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         // Opening the app schedules again, in case badges are turned on.
         guard settings.badgeSetting == .enabled else { return }
+        // Asking later could outlast the time the system gives this task.
+        UnreadBadge.shared.authorizationConfirmed()
         schedule()
         await run()
     }
@@ -71,7 +75,8 @@ enum BadgeRefresh {
         activity.interval = 30 * 60
         activity.schedule { completion in
             Task { @MainActor in
-                if Date().timeIntervalSince(UnreadBadge.shared.updatedAt) >= interval { await run() }
+                if UnreadBadge.isWanted,
+                   Date().timeIntervalSince(UnreadBadge.shared.updatedAt) >= interval { await run() }
                 completion(.finished)
             }
         }

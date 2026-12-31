@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Theme, accent color, text size, list density, and reading preferences.
+/// Theme, accent color, text size, list density, reading preferences, and
+/// the app icon's badge.
 /// Everything here is kept on the device, so it works offline and signed
 /// out. Pushed from the settings sheet on iOS, and a tab of the Settings
 /// window on macOS.
@@ -10,6 +11,7 @@ struct AppearanceSettingsView: View {
     @AppStorage(PreferenceKey.density) private var density = ListDensity.comfortable
     @AppStorage(PreferenceKey.showsImages) private var showsImages = true
     @AppStorage(PreferenceKey.marksReadOnScroll) private var marksReadOnScroll = false
+    @AppStorage(PreferenceKey.showsUnreadBadge) private var showsUnreadBadge = true
     @AppStorage(ReaderTextSize.storageKey) private var textSize = ReaderTextSize.standard
 
     var body: some View {
@@ -55,6 +57,19 @@ struct AppearanceSettingsView: View {
                 Text("Reading")
             } footer: {
                 Text("Mark as Read on Scroll marks articles read as they leave the top of the list.")
+            }
+
+            Section {
+                Toggle("Show Unread Badge", isOn: $showsUnreadBadge)
+                    .onChange(of: showsUnreadBadge) { _ in UnreadBadge.shared.preferenceChanged() }
+            } header: {
+                Text("App Icon")
+            } footer: {
+                #if os(iOS)
+                Text("Shows the number of unread articles from the last 90 days. Badges must also be allowed for GoRead2 in the system's notification settings.")
+                #else
+                Text("Shows the number of unread articles from the last 90 days on the Dock icon.")
+                #endif
             }
         }
         .navigationTitle("Appearance")

@@ -161,9 +161,9 @@ The same article can be loaded under both tabs. `ArticleListViewModel` broadcast
 
 The icon is the feed's initial on a color picked from its ID (`ios/GoRead2/Components/FeedIcon.swift`). The apps do not request favicons, which would tell each site who subscribes to it.
 
-The app icon carries the account's total unread count, the same number as the All Articles row (`ios/GoRead2/Components/UnreadBadge.swift`). It changes whenever the feed list's counts do, disappears at zero, and is cleared on signing out or deleting the account. Offline, it keeps the last known count. iOS and iPadOS ask for permission to show badges the first time there is something unread. After a refusal the app does not ask again, and the choice can be changed in the system's notification settings. macOS needs no permission.
+The app icon carries the account's total unread count, the same number as the All Articles row (`ios/GoRead2/Components/UnreadBadge.swift`). It changes whenever the feed list's counts do, disappears at zero, and is cleared on signing out or deleting the account. Offline, it keeps the last known count. iOS and iPadOS ask for permission to show badges the first time there is something unread. After a refusal the app does not ask again, and the choice can be changed in the system's notification settings. macOS needs no permission. Show Unread Badge in the [appearance settings](#appearance-settings) hides the badge on every platform. While it is off, the app does not ask for permission.
 
-`ios/GoRead2/Components/BadgeRefresh.swift` updates the badge while the app is in the background, at most every 2 hours. That matches how often the server fetches feeds, and counting unread articles is the server's most expensive query. On iOS and iPadOS the system decides when to wake the app, based on how it is used, battery, and network, so checks can be hours apart. They stop while badges or Background App Refresh are off, and after the app is force-quit, until it is next opened. On macOS the app checks while it is running, unless the count changed within the last 2 hours.
+`ios/GoRead2/Components/BadgeRefresh.swift` updates the badge while the app is in the background, at most every 2 hours. That matches how often the server fetches feeds, and counting unread articles is the server's most expensive query. On iOS and iPadOS the system decides when to wake the app, based on how it is used, battery, and network, so checks can be hours apart. They stop while badges or Background App Refresh are off in the system settings, and after the app is force-quit, until it is next opened. On macOS the app checks while it is running, unless the count changed within the last 2 hours. Turning off Show Unread Badge stops the checks on every platform.
 
 An import from the feed list, the settings screen, or the Mac File menu posts `OPMLTransfer.didImport`, and the feed list reloads on it. The result of an import from the feed list is text in the list, since an alert is lost when the import finishes while the file picker is still closing. It is pinned above the feeds until it is dismissed, or shown below the Import OPML button on the welcome screen when no feeds were added.
 
@@ -243,6 +243,7 @@ On macOS the same action is also a View menu command, ⌘⏎, published through 
 | Article Text Size | 100% | The same setting as the reader's Text Size menu |
 | Show Article Images | On | Off stops the reader from requesting images, including tracking pixels |
 | Mark as Read on Scroll | Off | Marks articles read as they leave the top of the list, except those the user has marked unread |
+| Show Unread Badge | On | Shows the unread count on the app icon |
 
 ## Account Data and Deletion
 
