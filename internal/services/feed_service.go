@@ -1105,10 +1105,19 @@ func validateOPMLComplexity(data []byte) error {
 }
 
 // newOPMLDecoder returns an XML decoder that converts the encoding the file
-// declares to UTF-8, the only one encoding/xml reads by itself.
+// declares to UTF-8, the only one encoding/xml reads by itself. It accepts one
+// such declaration: each adds another converter around the rest of the file, so
+// a file repeating them could exhaust memory without nearing the element limit.
 func newOPMLDecoder(data []byte) *xml.Decoder {
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	dec.CharsetReader = charset.NewReaderLabel
+	converted := false
+	dec.CharsetReader = func(label string, input io.Reader) (io.Reader, error) {
+		if converted {
+			return nil, errors.New("more than one encoding declaration")
+		}
+		converted = true
+		return charset.NewReaderLabel(label, input)
+	}
 	return dec
 }
 

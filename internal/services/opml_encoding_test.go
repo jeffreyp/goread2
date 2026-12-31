@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -38,6 +39,13 @@ func TestParseOPMLEncodings(t *testing.T) {
 
 	t.Run("unknown encoding is invalid OPML", func(t *testing.T) {
 		if _, err := parseOPML(doc("no-such-encoding", "Feed")); !errors.Is(err, ErrInvalidOPML) {
+			t.Errorf("got %v, want ErrInvalidOPML", err)
+		}
+	})
+
+	t.Run("repeated encoding declarations are invalid OPML", func(t *testing.T) {
+		data := []byte(strings.Repeat(`<?xml version="1.0" encoding="ISO-8859-1"?>`, 2000) + `<opml><body/></opml>`)
+		if _, err := parseOPML(data); !errors.Is(err, ErrInvalidOPML) {
 			t.Errorf("got %v, want ErrInvalidOPML", err)
 		}
 	})

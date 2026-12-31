@@ -78,7 +78,7 @@ Requests are rate limited per client IP address. On App Engine the address comes
 - **Feed URLs**: validated before they are fetched, including protection against server-side request forgery to internal addresses.
 - **Request size**: request bodies are limited to 1 MB, and OPML uploads to 10 MB (`internal/middleware/body_limit.go`). A larger request gets `413`.
 - **SQL**: SQLite queries use parameterized statements.
-- **OPML**: import rejects documents nesting deeper than 50 levels or containing more than 50,000 XML elements (`internal/services/feed_service.go`), which prevents XML-bomb denial of service.
+- **OPML**: import rejects documents nesting deeper than 50 levels, containing more than 50,000 XML elements, or declaring a non-UTF-8 encoding more than once (`internal/services/feed_service.go`), which prevents XML-bomb denial of service.
 
 ## Cross-Origin Requests
 
