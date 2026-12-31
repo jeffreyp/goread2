@@ -19,6 +19,7 @@ import (
 	"github.com/microcosm-cc/bluemonday"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+	"golang.org/x/net/html/charset"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/language"
@@ -1076,7 +1077,7 @@ func (fs *FeedService) updateFeedAfterRefreshSuccess(feed database.Feed, hadNewC
 // validateOPMLComplexity streams XML tokens to detect deeply nested or excessively large
 // documents before full parsing. This guards against XML DoS (deep recursion, huge element counts).
 func validateOPMLComplexity(data []byte) error {
-	dec := xml.NewDecoder(bytes.NewReader(data))
+	dec := newOPMLDecoder(data)
 	depth, elements := 0, 0
 	for {
 		tok, err := dec.Token()
@@ -1103,6 +1104,14 @@ func validateOPMLComplexity(data []byte) error {
 	return nil
 }
 
+// newOPMLDecoder returns an XML decoder that converts the encoding the file
+// declares to UTF-8, the only one encoding/xml reads by itself.
+func newOPMLDecoder(data []byte) *xml.Decoder {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	dec.CharsetReader = charset.NewReaderLabel
+	return dec
+}
+
 // parseOPML checks and parses an import file. A failure wraps ErrInvalidOPML
 // or ErrOPMLTooComplex, since both are the file's fault and not the server's.
 func parseOPML(data []byte) (*OPML, error) {
@@ -1110,7 +1119,7 @@ func parseOPML(data []byte) (*OPML, error) {
 		return nil, err
 	}
 	var opml OPML
-	if err := xml.Unmarshal(data, &opml); err != nil {
+	if err := newOPMLDecoder(data).Decode(&opml); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidOPML, err)
 	}
 	return &opml, nil
