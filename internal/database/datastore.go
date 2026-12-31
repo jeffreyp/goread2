@@ -1831,40 +1831,53 @@ func (db *DatastoreDB) GetUserUnreadCounts(userID int) (map[int]int, error) {
 		return unreadCounts, nil
 	}
 
-	// Phase 2: one merged GetMulti for all UserArticle entities across every feed.
-	// Articles with no UserArticle record (or IsRead=false) stay unread; IsRead=true subtracts one.
-	userArticleKeys := make([]*datastore.Key, len(allArticleKeys))
-	for i, ak := range allArticleKeys {
-		userArticleKeys[i] = datastore.NameKey("UserArticle", fmt.Sprintf("%d_%d", userID, ak.ID), nil)
-	}
-
-	chunkSize := 1000
-	for i := 0; i < len(userArticleKeys); i += chunkSize {
-		end := i + chunkSize
-		if end > len(userArticleKeys) {
-			end = len(userArticleKeys)
-		}
-		chunk := userArticleKeys[i:end]
-		userArticles := make([]UserArticleEntity, len(chunk))
-		chunkErr := db.client.GetMulti(ctx, chunk, userArticles)
-
-		if multiErr, ok := chunkErr.(datastore.MultiError); ok {
-			for j, singleErr := range multiErr {
-				if singleErr == nil && userArticles[j].IsRead {
-					unreadCounts[articleFeedIDs[i+j]]--
-				}
-			}
-		} else if chunkErr == nil {
-			for j, ua := range userArticles {
-				if ua.IsRead {
-					unreadCounts[articleFeedIDs[i+j]]--
-				}
-			}
-		}
-		// On complete chunk failure leave all as unread (conservative).
+	// Phase 2: one merged lookup of UserArticle entities across every feed.
+	if err := db.subtractReadArticles(ctx, userID, allArticleKeys, articleFeedIDs, unreadCounts); err != nil {
+		return nil, err
 	}
 
 	return unreadCounts, nil
+}
+
+// subtractReadArticles lowers each feed's count by the number of its articles
+// the user has read. articleKeys and feedIDs are parallel, and counts starts
+// with every one of those articles counted as unread.
+//
+// An article with no UserArticle record is unread. Any other failure to read a
+// record is returned: leaving the article counted would report a number that is
+// too high as if it were correct, and clients keep their last good count when a
+// request fails.
+func (db *DatastoreDB) subtractReadArticles(ctx context.Context, userID int, articleKeys []*datastore.Key, feedIDs []int, counts map[int]int) error {
+	const chunkSize = 1000
+	for i := 0; i < len(articleKeys); i += chunkSize {
+		end := i + chunkSize
+		if end > len(articleKeys) {
+			end = len(articleKeys)
+		}
+		keys := make([]*datastore.Key, end-i)
+		for j, ak := range articleKeys[i:end] {
+			keys[j] = datastore.NameKey("UserArticle", fmt.Sprintf("%d_%d", userID, ak.ID), nil)
+		}
+		userArticles := make([]UserArticleEntity, len(keys))
+		if err := db.client.GetMulti(ctx, keys, userArticles); err != nil {
+			multiErr, ok := err.(datastore.MultiError)
+			if !ok {
+				return fmt.Errorf("failed to read article statuses: %w", err)
+			}
+			for _, singleErr := range multiErr {
+				if singleErr != nil && singleErr != datastore.ErrNoSuchEntity {
+					return fmt.Errorf("failed to read article statuses: %w", singleErr)
+				}
+			}
+		}
+		// A missing record leaves its entity zero, so IsRead is false.
+		for j, ua := range userArticles {
+			if ua.IsRead {
+				counts[feedIDs[i+j]]--
+			}
+		}
+	}
+	return nil
 }
 
 // countFeedArticles counts a feed's articles with a Datastore aggregation
@@ -1988,37 +2001,9 @@ func (db *DatastoreDB) GetAccountStats(userID int) (map[string]interface{}, erro
 		}
 	}
 
-	// Phase 2: one merged GetMulti for all UserArticle entities across every feed.
-	if len(allRecentKeys) > 0 {
-		userArticleKeys := make([]*datastore.Key, len(allRecentKeys))
-		for i, ak := range allRecentKeys {
-			userArticleKeys[i] = datastore.NameKey("UserArticle", fmt.Sprintf("%d_%d", userID, ak.ID), nil)
-		}
-
-		chunkSize := 1000
-		for i := 0; i < len(userArticleKeys); i += chunkSize {
-			end := i + chunkSize
-			if end > len(userArticleKeys) {
-				end = len(userArticleKeys)
-			}
-			chunk := userArticleKeys[i:end]
-			userArticles := make([]UserArticleEntity, len(chunk))
-			chunkErr := db.client.GetMulti(ctx, chunk, userArticles)
-
-			if multiErr, ok := chunkErr.(datastore.MultiError); ok {
-				for j, singleErr := range multiErr {
-					if singleErr == nil && userArticles[j].IsRead {
-						feedUnreadCounts[recentKeyFeedIDs[i+j]]--
-					}
-				}
-			} else if chunkErr == nil {
-				for j, ua := range userArticles {
-					if ua.IsRead {
-						feedUnreadCounts[recentKeyFeedIDs[i+j]]--
-					}
-				}
-			}
-		}
+	// Phase 2: one merged lookup of UserArticle entities across every feed.
+	if err := db.subtractReadArticles(ctx, userID, allRecentKeys, recentKeyFeedIDs, feedUnreadCounts); err != nil {
+		return nil, err
 	}
 
 	totalUnread := 0

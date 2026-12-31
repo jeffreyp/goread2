@@ -323,7 +323,10 @@ Get unread article counts for all user's feeds.
 }
 ```
 
-Keys are feed IDs, and values are unread article counts.
+Keys are feed IDs, and values are unread article counts. Only articles published in the last 90 days are counted.
+
+**Error Responses**:
+- `500 Internal Server Error` - The counts could not be read. The server returns this rather than a partial count, so a client can keep the last count it has
 
 **Example**:
 ```bash
